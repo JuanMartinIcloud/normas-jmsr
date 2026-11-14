@@ -68,6 +68,11 @@ class SinRespuesta(Exception):
     """La IA no respondio (cupo agotado o saturada): se sigue en la proxima ejecucion."""
 
 
+class SinAreas(Exception):
+    """La IA respondio, pero sin ninguna de las areas (aun probando con otro modelo). Es un problema de ESE
+    documento: se lo deja pendiente (se reintenta la noche siguiente) y se sigue con el siguiente."""
+
+
 # --------------------------------------------------------------------------- base de datos
 
 def consultar(sql, params=()):
@@ -312,11 +317,33 @@ def _entero(v, defecto=5):
 
 def analizar(cabecera, texto, areas):
     """areas: [(area_id, nombre, descripcion)] a las que el filtro dijo que afecta.
-    Devuelve (resumen, cambios, {area_id: dict con relevante, calificacion, puntaje, comentario}, modelo)."""
+    Devuelve (resumen, cambios, {area_id: dict con relevante, calificacion, puntaje, comentario}, modelo, faltan).
+    Si un modelo responde sin ninguna de las areas, se pregunta a los otros modelos de la lista; si ninguno
+    trae areas, SinAreas (solo ese documento queda pendiente)."""
+    probados = []
+    while True:
+        lista = [m for m in MODELOS if m not in probados]
+        if not lista:
+            raise SinAreas("la respuesta de la IA no trae ninguna de las areas (probado con " +
+                           ", ".join(probados) + ")")
+        try:
+            r = _analizar_con(cabecera, texto, areas, lista)
+        except SinAreas as e:
+            probados.append(e.args[1])
+            continue
+        except SinRespuesta:
+            if probados:   # el otro modelo no respondio: el problema sigue siendo la respuesta sin areas
+                raise SinAreas("la respuesta de la IA no trae ninguna de las areas (probado con " +
+                               ", ".join(probados) + ")")
+            raise
+        return r
+
+
+def _analizar_con(cabecera, texto, areas, lista_modelos):
     contenido = ("ÁREAS:\n" + _lista_areas(areas) + "\n\nDOCUMENTO:\n" + cabecera +
                  ("\n\nTEXTO COMPLETO:\n" + texto if texto else "\n\n(Sin texto completo; analiza con la sumilla.)"))
     try:
-        datos, modelo = gemini.generar_json(ANALISIS_INSTR, contenido, ANALISIS_ESQUEMA, MODELOS, 8192)
+        datos, modelo = gemini.generar_json(ANALISIS_INSTR, contenido, ANALISIS_ESQUEMA, lista_modelos, 8192)
     except gemini.ErrorGemini as e:
         raise SinRespuesta(str(e)[:200]) from e
     if not isinstance(datos, dict):
@@ -340,7 +367,7 @@ def analizar(cabecera, texto, areas):
                           "comentario": str(r.get("comentario") or "").strip()}
     faltan = [aid for aid, _, _ in areas if aid not in por_area]
     if faltan and len(faltan) == len(areas):
-        raise SinRespuesta("la respuesta de la IA no trae ninguna de las areas")
+        raise SinAreas("la respuesta de la IA no trae ninguna de las areas", modelo)
     return (str(datos.get("resumen") or "").strip(), str(datos.get("cambios") or "").strip(), por_area, modelo,
             faltan)
 
@@ -372,10 +399,12 @@ def _documento(tipo, f, txt, txt_ley):
     return cab, texto
 
 
-def _procesar(tipo, filas, todas, reloj, avance=None):
+def _procesar(tipo, filas, todas, reloj, avance=None, saltados=None):
     """filas: documentos pendientes (la ultima columna es la lista de areas que faltan).
-    todas: {area_id: (area_id, nombre, descripcion)}. Devuelve (documentos revisados, completo)."""
+    todas: {area_id: (area_id, nombre, descripcion)}. Devuelve (documentos revisados, completo).
+    saltados: lista donde se anotan los documentos que quedaron pendientes porque la IA respondio sin areas."""
     revisados = 0
+    saltados = [] if saltados is None else saltados
     for i in range(0, len(filas), 200):
         if not reloj.queda():
             return revisados, False
@@ -414,8 +443,16 @@ def _procesar(tipo, filas, todas, reloj, avance=None):
                 try:
                     resumen, cambios, por_area, modelo, faltan = analizar(cab, texto[:MAX_TEXTO], areas_doc)
                     if faltan:   # la IA olvido alguna area: se le pregunta solo por esas
-                        r2 = analizar(cab, texto[:MAX_TEXTO], [todas[a] for a in faltan])
-                        por_area.update(r2[2])
+                        try:
+                            r2 = analizar(cab, texto[:MAX_TEXTO], [todas[a] for a in faltan])
+                            por_area.update(r2[2])
+                        except SinAreas:
+                            pass   # esas areas quedan pendientes para la proxima ejecucion
+                except SinAreas as e:
+                    # Solo este documento queda pendiente (se reintenta la noche siguiente); se sigue con el resto
+                    print(f"  documento {tipo}{f[0]} ({f[1]}) queda pendiente: {e.args[0]}")
+                    saltados.append(f[0])
+                    continue
                 except SinRespuesta as e:
                     print(f"  la IA no respondio al analisis ({e}); se continuara en la proxima ejecucion.")
                     return revisados, False
@@ -448,12 +485,16 @@ def procesar_rango(desde, hasta, area_ids, reloj, avance=None):
     def av(n):
         if avance:
             avance(base[0] + n)
-    hn, ok1 = _procesar("N", normas, todas, reloj, av)
+    saltados = []
+    hn, ok1 = _procesar("N", normas, todas, reloj, av, saltados)
     base[0] = hn
     if not ok1:
         return False
-    hp, ok2 = _procesar("P", proyectos, todas, reloj, av)
+    hp, ok2 = _procesar("P", proyectos, todas, reloj, av, saltados)
     print(f"  revisados: {hn} normas y {hp} proyectos en {reloj.minutos():.1f} min")
+    if saltados:
+        print(f"  quedan pendientes {len(saltados)} documento(s) en los que la IA respondio sin areas; "
+              "se reintentan en la proxima ejecucion.")
     return ok2
 
 
@@ -533,17 +574,18 @@ def segunda_opinion(reloj):
     todas = {a[0]: a for a in areas_activas()}
     mes_actual = hoy_lima().replace(day=1)
     hechos = cambiados = 0
+    saltar = []   # documentos en los que Flash respondio sin areas: se reintentan la noche siguiente
     while reloj.queda():
         lote = consultar("""
             SELECT r.tipo, r.ref_id, max(r.puntaje)
             FROM area_revision r JOIN area_cobertura c ON c.tipo = r.tipo AND c.ref_id = r.ref_id
-            WHERE c.segunda_en IS NULL
+            WHERE c.segunda_en IS NULL AND NOT (r.tipo || ':' || r.ref_id) = ANY(%s)
             GROUP BY r.tipo, r.ref_id
             HAVING max(r.puntaje) >= %s
             ORDER BY date_trunc('month', max(r.fecha)) = %s DESC,
                      to_char(max(r.fecha), 'YYYY-MM') IN (SELECT mes FROM area_pedidos) DESC,
                      max(r.puntaje) DESC, max(r.fecha) DESC
-            LIMIT 20""", (PUNTAJE_SEGUNDA, mes_actual))
+            LIMIT 20""", (saltar, PUNTAJE_SEGUNDA, mes_actual))
         if not lote:
             break
         for tipo, ref_id, _ in lote:
@@ -565,6 +607,10 @@ def segunda_opinion(reloj):
                 "SELECT area_id, calificacion, puntaje FROM area_revision WHERE tipo = %s AND ref_id = %s", (tipo, ref_id))}
             try:
                 resumen, cambios, por_area, modelo, _ = analizar(cab, texto[:MAX_TEXTO], list(todas.values()))
+            except SinAreas as e:
+                print(f"  documento {tipo}{ref_id} queda pendiente para la segunda opinion: {e.args[0]}")
+                saltar.append(f"{tipo}:{ref_id}")
+                continue
             except SinRespuesta as e:
                 print(f"  los Flash no respondieron ({e}); la segunda opinion sigue en la proxima ejecucion.")
                 MODELOS = MODELOS_MES
@@ -629,7 +675,10 @@ def procesar_historico(reloj):
         if not mes_completo(mes, fin, ids):
             if not procesar_rango(mes, fin, ids, reloj):
                 return False
-            print(f"Mes {mes:%Y-%m} completo para todas las areas.")
+            if mes_completo(mes, fin, ids):
+                print(f"Mes {mes:%Y-%m} completo para todas las areas.")
+            else:
+                print(f"Mes {mes:%Y-%m} revisado, salvo algunos documentos que se reintentan la proxima vez.")
         mes = (mes - timedelta(days=1)).replace(day=1)
     return True
 
