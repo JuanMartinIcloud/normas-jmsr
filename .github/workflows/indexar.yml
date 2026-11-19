@@ -43,3 +43,11 @@ jobs:
             tail -n 9 salida.log | while IFS= read -r linea; do echo "::error::${linea:0:900}"; done
           fi
           exit $codigo
+
+  # Al terminar (bien o mal), revisa que el programador de tareas siga encendido y, si no, lo enciende
+  vigia:
+    needs: indexar
+    if: always()
+    permissions:
+      actions: write
+    uses: ./.github/workflows/vigia.yml

@@ -21,3 +21,11 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: bash src/reintentar.sh python src/vocabulario.py
+
+  # Al terminar (bien o mal), revisa que el programador de tareas siga encendido y, si no, lo enciende
+  vigia:
+    needs: vocabulario
+    if: always()
+    permissions:
+      actions: write
+    uses: ./.github/workflows/vigia.yml

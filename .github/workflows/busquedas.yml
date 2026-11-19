@@ -16,3 +16,11 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: bash src/reintentar.sh python3 src/busquedas_tarea.py
+
+  # Al terminar (bien o mal), revisa que el programador de tareas siga encendido y, si no, lo enciende
+  vigia:
+    needs: busquedas
+    if: always()
+    permissions:
+      actions: write
+    uses: ./.github/workflows/vigia.yml

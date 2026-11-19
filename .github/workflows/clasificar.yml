@@ -26,3 +26,11 @@ jobs:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python src/clasificar_ia.py --max-consultas 300 --max-minutos 50
+
+  # Al terminar (bien o mal), revisa que el programador de tareas siga encendido y, si no, lo enciende
+  vigia:
+    needs: clasificar
+    if: always()
+    permissions:
+      actions: write
+    uses: ./.github/workflows/vigia.yml

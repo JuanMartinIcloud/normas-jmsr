@@ -26,3 +26,11 @@ jobs:
       - run: bash src/reintentar.sh pip install -r requirements.txt
       - name: Comprobar
         run: python src/control.py
+
+  # Al terminar (bien o mal), revisa que el programador de tareas siga encendido y, si no, lo enciende
+  vigia:
+    needs: control
+    if: always()
+    permissions:
+      actions: write
+    uses: ./.github/workflows/vigia.yml

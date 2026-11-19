@@ -1,0 +1,34 @@
+name: Vigia del programador
+
+# Lo llaman las tareas de la noche al terminar (bien o mal). Si el programador de tareas esta apagado
+# (por ejemplo, GitHub lo cancelo y sus horarios de respaldo se atrasaron), lo enciende en ese momento.
+# Al encenderse, el programador revisa enseguida que tareas faltan hoy y las retoma.
+on:
+  workflow_call:
+
+jobs:
+  encender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Encender el programador si esta apagado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          activos=""
+          for intento in 1 2 3; do
+            activos=$(gh run list --workflow programador.yml --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length')
+            [ -n "$activos" ] && break
+            sleep 20
+          done
+          if [ -z "$activos" ]; then
+            echo "::warning title=Vigia::no se pudo consultar el programador; se revisara al terminar la proxima tarea"
+          elif [ "$activos" = "0" ]; then
+            gh workflow run programador.yml --ref main && echo "::warning title=Vigia::el programador estaba apagado; se encendio"
+          else
+            echo "Programador encendido ($activos ejecucion(es) activas o en cola)"
+          fi
+          # Nunca termina en error: si fallara, el programador creeria que la tarea fallo y la repetiria
+          exit 0

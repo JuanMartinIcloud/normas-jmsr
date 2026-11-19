@@ -36,3 +36,11 @@ jobs:
           --desde "${{ github.event.inputs.desde || '2015-01-01' }}"
           --max-dias "${{ github.event.inputs.max_dias || '400' }}"
           --max-minutos 330
+
+  # Al terminar (bien o mal), revisa que el programador de tareas siga encendido y, si no, lo enciende
+  vigia:
+    needs: tanda
+    if: always()
+    permissions:
+      actions: write
+    uses: ./.github/workflows/vigia.yml

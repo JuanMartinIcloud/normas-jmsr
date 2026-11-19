@@ -55,3 +55,11 @@ jobs:
           grep -E "^(20|Pedido|Mes|  la IA|  revisados|Documentos revisados)" salida.log | tail -n 15 | while IFS= read -r l; do echo "::notice::${l:0:900}"; done
           if [ $codigo -ne 0 ]; then tail -n 9 salida.log | while IFS= read -r l; do echo "::error::${l:0:900}"; done; fi
           exit $codigo
+
+  # Al terminar (bien o mal), revisa que el programador de tareas siga encendido y, si no, lo enciende
+  vigia:
+    needs: areas
+    if: always()
+    permissions:
+      actions: write
+    uses: ./.github/workflows/vigia.yml

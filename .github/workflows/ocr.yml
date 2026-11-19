@@ -52,3 +52,11 @@ jobs:
           echo "Quedan: $n (antes: $antes)"
           # Solo si esta tanda avanzo: si la fuente no responde, no se relanza en cadena (sigue al dia siguiente)
           if [ -n "$n" ] && [ "$n" != "0" ] && [ "$n" -lt "$antes" ]; then gh workflow run ocr.yml --repo "${{ github.repository }}" --ref main; fi
+
+  # Al terminar (bien o mal), revisa que el programador de tareas siga encendido y, si no, lo enciende
+  vigia:
+    needs: ocr
+    if: always()
+    permissions:
+      actions: write
+    uses: ./.github/workflows/vigia.yml
