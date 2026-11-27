@@ -29,6 +29,7 @@ jobs:
       - name: Limpiar
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TOKEN_AMCHAM: ${{ secrets.VERCEL_TOKEN_AMCHAM }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           MODO: ${{ github.event.inputs.modo || 'borrar' }}
         run: python herramientas/limpiar_vercel.py --modo "$MODO"

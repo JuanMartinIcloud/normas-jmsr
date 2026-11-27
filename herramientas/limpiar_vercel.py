@@ -14,7 +14,8 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 import configurar_vercel as cv  # noqa: E402
 
-PROYECTOS = ["normas-jmsr", "normas-peru"]
+# (proyecto, secreto con la clave de Vercel de la cuenta donde esta)
+PROYECTOS = [("normas-jmsr", "VERCEL_TOKEN"), ("normas-peru", "VERCEL_TOKEN_AMCHAM")]
 CONSERVAR = 3
 
 
@@ -35,7 +36,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--modo", choices=["revisar", "borrar"], default="revisar")
     a = ap.parse_args()
-    for nombre in PROYECTOS:
+    for nombre, secreto in PROYECTOS:
+        clave = os.getenv(secreto, "").strip()
+        if not clave:
+            print(f"{nombre}: falta el secreto {secreto}; se salta.")
+            continue
+        cv.H["Authorization"] = f"Bearer {clave}"
+        cv.EQUIPO.clear()
         cv.PROYECTO = nombre
         try:
             p = cv.buscar_proyecto()
