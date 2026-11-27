@@ -42,6 +42,8 @@ def main():
         except SystemExit as e:
             print(f"{nombre}: no se encontro con este token ({e}); se salta.")
             continue
+        equipo = cv.pedir("GET", f"/v2/teams/{cv.EQUIPO['teamId']}") if cv.EQUIPO.get("teamId") else {}
+        print(f"{nombre}: cuenta/equipo de Vercel: {equipo.get('slug') or 'cuenta personal'}")
         todas = sorted(versiones(p["id"]), key=lambda d: d.get("created") or 0, reverse=True)
         publicada = ((p.get("targets") or {}).get("production") or {}).get("id")
         prod = [d for d in todas if d.get("target") == "production" and d.get("state") == "READY"]
