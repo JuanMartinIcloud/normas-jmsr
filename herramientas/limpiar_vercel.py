@@ -45,8 +45,17 @@ def limpiar(p, modo):
     print(f"{nombre}: {len(todas)} versiones; se conservan {len(todas) - len(borrar)} "
           f"(la publicada: {'SI' if publicada in {d['uid'] for d in todas} else 'no listada'}); a borrar: {len(borrar)}")
     if modo == "borrar":
+        import time
         for d in borrar:
-            cv.pedir("DELETE", f"/v13/deployments/{d['uid']}")
+            for _ in range(3):
+                r = cv.requests.delete(f"{cv.API}/v13/deployments/{d['uid']}", headers=cv.H, timeout=60, params=dict(cv.EQUIPO))
+                if r.status_code != 429:
+                    break
+                # Vercel permite unas 200 eliminaciones cada 10 minutos: se espera y se reintenta
+                print("  Vercel pide esperar (limite de eliminaciones); se espera 10 minutos")
+                time.sleep(610)
+            if r.status_code >= 400 and r.status_code != 404:
+                raise SystemExit(f"::error title=Vercel::DELETE respondio {r.status_code}: {r.text[:200]}")
         print(f"  borradas: {len(borrar)}")
     return len(borrar)
 
