@@ -608,6 +608,44 @@ def uso_ia_detalle():
         p("USO " + " | ".join(str(x) for x in f))
 
 
+def actividad_web():
+    """Señales de uso de la web en los ultimos 30 dias (solo lectura): consultas a la IA hechas desde la web,
+    intentos de ingreso fallidos, ingresos registrados y usuarios."""
+    c = psycopg2.connect(bases.url_principal(), connect_timeout=60)
+    cur = c.cursor()
+    web = ("web", "ampliar", "resumir", "unir")
+    cur.execute("""SELECT to_char(creado_en AT TIME ZONE 'America/Lima', 'YYYY-MM-DD'), origen, count(*)
+                   FROM uso_ia WHERE creado_en > now() - interval '30 days' AND origen = ANY(%s)
+                   GROUP BY 1, 2 ORDER BY 1, 2""", (list(web),))
+    filas = cur.fetchall()
+    p(f"IA_WEB dias con uso de la IA desde la web: {len({f[0] for f in filas})}; consultas: {sum(f[2] for f in filas)}")
+    for f in filas:
+        p("IA_WEB " + " | ".join(str(x) for x in f))
+    for tabla, col in (("consultas_ia", "creado_en"), ("intentos_ingreso", "desde"), ("ingresos", "creado_en")):
+        try:
+            cur.execute(f"""SELECT to_char({col} AT TIME ZONE 'America/Lima', 'YYYY-MM-DD'), count(*) FROM {tabla}
+                            WHERE {col} > now() - interval '30 days' GROUP BY 1 ORDER BY 1""")
+            filas = cur.fetchall()
+            p(f"{tabla.upper()} total 30 dias: {sum(f[1] for f in filas)}")
+            for f in filas:
+                p(f"{tabla.upper()} {f[0]} | {f[1]}")
+        except psycopg2.Error:
+            c.rollback()
+            p(f"{tabla.upper()} (no existe todavia)")
+    cur.execute("""SELECT u.usuario, u.rol, u.activo, to_char(u.creado_en, 'YYYY-MM-DD'),
+                          (SELECT to_char(max(i.creado_en) AT TIME ZONE 'America/Lima', 'YYYY-MM-DD HH24:MI')
+                             FROM ingresos i WHERE i.usuario_id = u.id)
+                   FROM usuarios u ORDER BY u.creado_en""") if _existe(cur, "ingresos") else \
+        cur.execute("SELECT usuario, rol, activo, to_char(creado_en, 'YYYY-MM-DD'), NULL FROM usuarios ORDER BY creado_en")
+    for f in cur.fetchall():
+        p("USUARIO " + " | ".join(str(x) for x in f))
+
+
+def _existe(cur, tabla):
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL", (tabla,))
+    return cur.fetchone()[0]
+
+
 def auditoria_sectores():
     """Cada entidad emisora con el sector guardado y el que dan las reglas actuales (solo lectura)."""
     import classifier
@@ -660,7 +698,7 @@ def main():
      "verificar_dias": verificar_dias, "detalle": detalle,
      "leyes_faltantes": leyes_faltantes, "casos": casos,
      "clasificacion": clasificacion, "depurar_leyes": depurar_leyes,
-     "clasificacion_datos": clasificacion_datos, "muestra_ia": muestra_ia, "uso_ia_detalle": uso_ia_detalle, "auditoria_sectores": auditoria_sectores, "textos_muestra": textos_muestra, "muestra_ia_proyectos": muestra_ia_proyectos}[modo]()
+     "clasificacion_datos": clasificacion_datos, "muestra_ia": muestra_ia, "uso_ia_detalle": uso_ia_detalle, "actividad_web": actividad_web, "auditoria_sectores": auditoria_sectores, "textos_muestra": textos_muestra, "muestra_ia_proyectos": muestra_ia_proyectos}[modo]()
     print("\n".join(lineas))
     # El resultado va en avisos de la ejecucion (GitHub muestra hasta 10 por paso): se reparte en partes
     partes, actual = [], ""

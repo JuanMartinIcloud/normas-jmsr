@@ -36,12 +36,13 @@ export default function AdminUsuarios({ lista, yo }) {
     <>
       <div className="envoltura-tabla">
         <table className="tabla-mon">
-          <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Desde</th><th></th></tr></thead>
+          <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Desde</th><th>Último ingreso</th><th>Último uso</th><th>Ingresos (30 días)</th><th></th></tr></thead>
           <tbody>
             {lista.map((x) => (
               <tr key={x.id}>
                 <td>{x.nombre}</td><td>{x.usuario}</td><td>{x.rol === "admin" ? "Administrador" : "Editor"}</td>
                 <td>{x.activo ? "Activo" : "Desactivado"}</td><td>{x.creado}</td>
+                <td>{x.ultimo_ingreso || "—"}</td><td>{x.ultimo_uso || "—"}</td><td>{x.ingresos_30}</td>
                 <td>
                   <button type="button" className="enlace-btn" onClick={() => cambiarClave(x.id)}>Cambiar contraseña</button>
                   {x.id !== yo && (

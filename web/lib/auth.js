@@ -113,7 +113,41 @@ export async function crearUsuario({ usuario, nombre, clave, rol = "editor" }) {
 // Crea la cookie de sesion (en rutas de API o acciones del servidor)
 // La firma usa la clave secreta del sistema y la contraseña cifrada del usuario: si el administrador le
 // cambia la contraseña (o la desactiva), sus sesiones abiertas dejan de valer de inmediato.
+// Registro de uso: cada ingreso (tabla ingresos) y el ultimo momento en que cada usuario uso la web
+// (usuarios.ultimo_uso, a lo mas una vez cada 15 minutos). Si algo falla, nunca impide entrar.
+let registroListo = false;
+async function asegurarRegistro() {
+  if (registroListo) return;
+  await consultar(`CREATE TABLE IF NOT EXISTS ingresos (
+    id BIGSERIAL PRIMARY KEY, usuario_id INTEGER NOT NULL, creado_en TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  await consultar(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS ultimo_uso TIMESTAMPTZ`);
+  registroListo = true;
+}
+
+async function registrarIngreso(id) {
+  try {
+    await asegurarRegistro();
+    await consultar(`INSERT INTO ingresos (usuario_id) VALUES ($1)`, [Number(id)]);
+    await consultar(`UPDATE usuarios SET ultimo_uso = now() WHERE id = $1`, [Number(id)]);
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function registrarUso(id) {
+  try {
+    await asegurarRegistro();
+    await consultar(
+      `UPDATE usuarios SET ultimo_uso = now() WHERE id = $1 AND (ultimo_uso IS NULL OR ultimo_uso < now() - interval '15 minutes')`,
+      [Number(id)]
+    );
+  } catch (e) {
+    console.error(e);
+  }
+}
+
 export async function iniciarSesion(u) {
+  await registrarIngreso(u.id);
   const exp = Date.now() + DURACION_DIAS * 86400000;
   const datos = `${u.id}.${exp}`;
   const [f] = await consultar(`SELECT clave_hash FROM usuarios WHERE id = $1`, [Number(u.id)]);
@@ -140,6 +174,7 @@ export const usuarioActual = cache(async () => {
   const { clave_hash, ...u } = filas[0];
   const esperada = firmar(`${id}.${exp}`, `${await secreto()}|${clave_hash}`);
   if (!timingSafeEqual(Buffer.from(esperada), Buffer.from(firma))) return null;
+  await registrarUso(u.id);
   return u;
 });
 
