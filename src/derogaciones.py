@@ -30,7 +30,8 @@ import gemini
 
 # Frases que indican una derogacion (para la base de datos, sin distinguir mayusculas)
 PATRON_SQL = r"der[oóÓ]g|abrog|sin\s+efecto"
-EXTRACTO_SQL = r"(.{0,350}(?:der[oóÓ]g|abrog|sin\s+efecto).{0,650})"
+# (PostgreSQL admite como maximo {0,255} por repeticion: por eso se encadenan)
+EXTRACTO_SQL = r"(.{0,250}.{0,100}(?:der[oóÓ]g|abrog|sin\s+efecto).{0,250}.{0,250}.{0,150})"
 PATRON = re.compile(r"der[oó]g|abrog|sin\s+efecto", re.I)
 LOTE_LECTURA = 300      # normas que se leen de la base por vuelta
 LOTE_IA = 10            # normas por consulta a la IA
