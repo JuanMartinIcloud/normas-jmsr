@@ -1,0 +1,60 @@
+name: Normas derogadas (IA)
+
+# Busca que normas derogan a otras («Derógase…», «Déjese sin efecto…») y las enlaza (src/derogaciones.py).
+# Lo lanza el programador de tareas cada madrugada (modo diario); tambien se puede lanzar a mano.
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "diario | contar (sin IA, solo cuenta) | prueba (un rango de fechas, muestra lo encontrado)"
+        required: false
+        default: "diario"
+      desde:
+        description: "Para prueba: desde (AAAA-MM-DD)"
+        required: false
+        default: ""
+      hasta:
+        description: "Para prueba: hasta (AAAA-MM-DD)"
+        required: false
+        default: ""
+      max_consultas:
+        description: "Maximo de consultas a la IA"
+        required: false
+        default: "250"
+
+concurrency:
+  group: derogaciones
+  cancel-in-progress: false
+
+jobs:
+  derogaciones:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: bash src/reintentar.sh pip install -r requirements.txt
+      - name: Revisar derogaciones
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MODO: ${{ inputs.modo || 'diario' }}
+          DESDE: ${{ inputs.desde }}
+          HASTA: ${{ inputs.hasta }}
+          MAX: ${{ inputs.max_consultas || '250' }}
+        run: |
+          set -o pipefail
+          python src/derogaciones.py "$MODO" $DESDE $HASTA --max-consultas "$MAX" --max-minutos 130 2>&1 | tee salida.log
+          grep -E "^(Normas|Derogaciones|Termino|Historia|Quedan|Muestra|Estimado)" salida.log | while IFS= read -r l; do echo "::notice::${l:0:900}"; done
+
+  # Al terminar (bien o mal), revisa que el programador de tareas siga encendido y, si no, lo enciende
+  vigia:
+    needs: derogaciones
+    if: always()
+    permissions:
+      actions: write
+    uses: ./.github/workflows/vigia.yml

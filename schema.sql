@@ -366,3 +366,39 @@ CREATE INDEX IF NOT EXISTS idx_excel_usuario ON excel_descargas (usuario_id, has
 -- Etapa 18: segunda opinion con Flash. Momento en que los Flash revisaron el documento (NULL = todavia no).
 -- ---------------------------------------------------------------------------
 ALTER TABLE area_cobertura ADD COLUMN IF NOT EXISTS segunda_en TIMESTAMPTZ;
+
+-- ---------------------------------------------------------------------------
+-- Etapa 19: normas derogadas (src/derogaciones.py). La IA lee lo que dicen las normas («Derógase…»,
+-- «Déjese sin efecto…») y anota que norma derogan, si es total o parcial, que articulos y por que.
+-- No es fuente oficial: la web lo dice y recomienda confirmar en el SPIJ.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS derogaciones (
+    id              BIGSERIAL PRIMARY KEY,
+    norma_id        BIGINT  NOT NULL,          -- la norma que deroga (normas.id)
+    fecha           DATE    NOT NULL,          -- fecha de publicacion de la norma que deroga
+    derogada_id     BIGINT,                    -- la norma derogada, si esta en el sistema (normas.id)
+    derogada_tipo   TEXT,                      -- como la cita la norma que deroga
+    derogada_numero TEXT,
+    derogada_cita   TEXT,                      -- nombre completo, tal como lo menciona
+    alcance         TEXT    NOT NULL,          -- total | parcial
+    articulos       TEXT,                      -- si es parcial: que articulos, numerales o anexos
+    accion          TEXT,                      -- deroga | deja sin efecto | abroga | sustituye
+    reemplazo       TEXT,                      -- que la reemplaza (si lo dice)
+    motivo          TEXT,                      -- explicacion breve
+    cita            TEXT,                      -- frase literal de la norma que deroga
+    modelo          TEXT,
+    creado_en       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_derog_derogada ON derogaciones (derogada_id) WHERE derogada_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_derog_norma ON derogaciones (norma_id);
+-- Normas ya revisadas (una fila por norma; candidata = su texto o sumilla menciona una derogacion)
+CREATE TABLE IF NOT EXISTS derogacion_revision (
+    norma_id    BIGINT PRIMARY KEY,
+    fecha       DATE    NOT NULL,
+    candidata   BOOLEAN NOT NULL DEFAULT FALSE,
+    lectura     TEXT,                          -- texto completo | sumilla
+    revisado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_derog_rev_fecha ON derogacion_revision (fecha);
+-- Para hallar la norma citada por su numero (sin espacios ni simbolos: «012-2019-EM» -> «0122019EM»)
+CREATE INDEX IF NOT EXISTS idx_normas_numero_limpio ON normas (regexp_replace(upper(numero), '[^0-9A-Z]', '', 'g'));
