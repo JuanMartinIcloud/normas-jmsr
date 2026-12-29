@@ -104,6 +104,11 @@ def areas_activas(ids=None):
     return consultar("SELECT id, nombre, descripcion FROM areas WHERE activa ORDER BY id")
 
 
+def _sin_nul(v):
+    """La base de datos no acepta el caracter NUL (0x00) en textos; a veces llega desde el PDF a la respuesta de la IA."""
+    return v.replace("\x00", "") if isinstance(v, str) else v
+
+
 def guardar_analisis(filas):
     """filas: dicts con tipo, ref_id, area_id, fecha y el analisis (solo documentos que afectan al area)."""
     if not filas:
@@ -117,7 +122,7 @@ def guardar_analisis(filas):
               fecha = EXCLUDED.fecha, calificacion = EXCLUDED.calificacion, puntaje = EXCLUDED.puntaje,
               impacto = EXCLUDED.impacto, resumen = EXCLUDED.resumen, cambios = EXCLUDED.cambios,
               comentario = EXCLUDED.comentario, lectura = EXCLUDED.lectura, modelo = EXCLUDED.modelo,
-              creado_en = now()""", [[f.get(k) for k in cols] for f in filas])
+              creado_en = now()""", [[_sin_nul(f.get(k)) for k in cols] for f in filas])
     c.commit()
     c.close()
 
