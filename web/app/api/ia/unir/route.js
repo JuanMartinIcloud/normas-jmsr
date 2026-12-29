@@ -70,7 +70,8 @@ Las normas legales que también se reciban sirven solo como contexto.`,
 const limpiaTexto = (v) => String(v || "").trim();
 
 export async function POST(request) {
-  if (!(await usuarioActual())) return Response.json({ error: "Ingresa con tu usuario.", ingresar: true }, { status: 401 });
+  const usuario = await usuarioActual();
+  if (!usuario) return Response.json({ error: "Ingresa con tu usuario.", ingresar: true }, { status: 401 });
   const inicio = Date.now();
   let cuerpo;
   try {
@@ -123,7 +124,7 @@ export async function POST(request) {
       texto: d.t === "N" ? [d.fila.tipo, d.fila.numero].filter(Boolean).join(" N° ") : `Proyecto ${d.fila.numero}`,
       url: d.t === "N" ? d.fila.url_detalle || d.fila.url_pdf : urlProyecto(d.fila),
     }));
-    const guardada = cuerpo.rehacer ? null : await buscarGuardada(clave);
+    const guardada = cuerpo.rehacer ? null : await buscarGuardada(clave, usuario);
     if (guardada) return Response.json({ ...guardada.resultado, modelo: guardada.modelo, guardado: true });
 
     // Descarga en paralelo el texto completo de cada documento
@@ -173,7 +174,7 @@ export async function POST(request) {
         lectura = "texto completo";
       } else if (l.pdf) {
         partes.push({ text: `PDF COMPLETO DE D${i + 1}:` });
-        partes.push(await partePDF(l.pdf, l.nombre));
+        partes.push(await partePDF(l.pdf, l.nombre, usuario));
         lectura = "PDF completo";
       } else {
         partes.push({ text: `(D${i + 1} sin texto completo disponible)` });
@@ -181,7 +182,8 @@ export async function POST(request) {
       fuentes.push({ ...fuentesBase[i], lectura, aviso: l.aviso || "" });
     }
 
-    const { datos, modelo } = await generarJSON({
+    const { datos, modelo, propia } = await generarJSON({
+      usuario,
       origen: "unir",
       instrucciones: INSTRUCCIONES[accion],
       partes,
@@ -207,7 +209,7 @@ export async function POST(request) {
     };
     // Solo se guarda si se leyeron todos los textos; si alguno fallo, la proxima vez se reintenta
     if (fuentes.every((f) => f.lectura !== "solo sumilla" || !/No se pudo leer/.test(f.aviso))) {
-      await guardarConsulta(clave, accion, { items }, resultado, modelo);
+      await guardarConsulta(clave, accion, { items }, resultado, modelo, { usuario, propia });
     }
     return Response.json({ ...resultado, modelo, guardado: false });
   } catch (e) {

@@ -355,3 +355,26 @@ a.kpi .t { text-decoration: underline; }
 
 /* Usuario y boton "Salir", arriba a la derecha en todas las paginas */
 .sesion-barra { max-width: 1100px; margin: 0 auto; padding: 8px 16px 0; text-align: right; color: var(--suave); font-size: 0.9rem; }
+
+/* Normas derogadas: recuadro bajo cada norma (rojo = derogada, ocre = en parte, cielo = deroga a otras) */
+.derog { border-left: 4px solid var(--cielo); background: var(--cielo-claro); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: 0.9rem; }
+.derog.total { border-color: var(--rojo); background: var(--rosa-claro); }
+.derog.parcial { border-color: var(--ocre); background: var(--durazno-claro); }
+.derog strong { display: block; margin-bottom: 2px; }
+.derog.total > strong:first-child { color: var(--rojo); }
+.derog.parcial > strong:first-child { color: var(--ocre); }
+.derog ul { margin: 2px 0 6px; padding-left: 18px; }
+.derog li { margin: 4px 0; }
+.derog-det { color: var(--suave); }
+.derog-cita { color: var(--suave); font-style: italic; font-size: 0.85rem; }
+.derog-nota { color: var(--suave); font-size: 0.85rem; }
+.derog-aviso { margin: 10px 0; }
+
+/* Mi cuenta y avisos de seguridad */
+.angosto-medio { max-width: 760px; }
+.aviso-nuevo { color: var(--rojo); font-weight: 700; }
+.avisos { list-style: none; padding: 0; margin: 0; }
+.avisos li { padding: 6px 0; border-bottom: 1px solid var(--linea); font-size: 0.92rem; }
+.avisos li.nuevo { font-weight: 700; }
+.avisos .fecha { color: var(--suave); margin-right: 6px; }
+code.temporal { font-size: 1.2rem; background: var(--acento-claro); padding: 2px 8px; border-radius: 6px; }

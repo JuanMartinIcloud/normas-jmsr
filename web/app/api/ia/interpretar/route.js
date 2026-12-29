@@ -38,7 +38,8 @@ Responde solo con el JSON pedido.`;
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function POST(request) {
-  if (!(await usuarioActual())) return Response.json({ error: "Ingresa con tu usuario.", ingresar: true }, { status: 401 });
+  const usuario = await usuarioActual();
+  if (!usuario) return Response.json({ error: "Ingresa con tu usuario.", ingresar: true }, { status: 401 });
   let cuerpo;
   try {
     cuerpo = await request.json();
@@ -51,10 +52,11 @@ export async function POST(request) {
 
   try {
     const clave = claveDe("interpretar", `${q.toLowerCase()}|${hoy.slice(0, 7)}`);
-    const guardada = await buscarGuardada(clave);
+    const guardada = await buscarGuardada(clave, usuario);
     if (guardada) return Response.json({ ...guardada.resultado, guardado: true });
 
-    const { datos, modelo } = await generarJSON({
+    const { datos, modelo, propia } = await generarJSON({
+      usuario,
       origen: "buscar con IA",
       instrucciones: instrucciones(hoy),
       partes: [{ text: `Pedido del usuario: ${q}` }],
@@ -72,7 +74,7 @@ export async function POST(request) {
     const desde = FECHA.test(datos.desde || "") ? datos.desde : "";
     const hasta = FECHA.test(datos.hasta || "") ? datos.hasta : "";
     const resultado = { terminos: terminos.slice(0, 8), desde, hasta };
-    await guardarConsulta(clave, "interpretar", { q }, resultado, modelo);
+    await guardarConsulta(clave, "interpretar", { q }, resultado, modelo, { usuario, propia });
     return Response.json({ ...resultado, guardado: false });
   } catch (e) {
     const estado = e instanceof ErrorIA ? e.estado : 500;

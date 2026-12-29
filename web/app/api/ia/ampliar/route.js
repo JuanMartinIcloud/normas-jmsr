@@ -23,7 +23,8 @@ las sumillas. Cada expresión de 1 a 5 palabras, en español, sin comillas ni op
 No repitas la búsqueda original. Responde solo con el JSON pedido.`;
 
 export async function POST(request) {
-  if (!(await usuarioActual())) return Response.json({ error: "Ingresa con tu usuario.", ingresar: true }, { status: 401 });
+  const usuario = await usuarioActual();
+  if (!usuario) return Response.json({ error: "Ingresa con tu usuario.", ingresar: true }, { status: 401 });
   let cuerpo;
   try {
     cuerpo = await request.json();
@@ -35,10 +36,11 @@ export async function POST(request) {
 
   try {
     const clave = claveDe("ampliar", q.toLowerCase());
-    const guardada = await buscarGuardada(clave);
+    const guardada = await buscarGuardada(clave, usuario);
     if (guardada) return Response.json({ terminos: guardada.resultado.terminos, guardado: true });
 
-    const { datos, modelo } = await generarJSON({
+    const { datos, modelo, propia } = await generarJSON({
+      usuario,
       origen: "ampliar",
       instrucciones: INSTRUCCIONES,
       partes: [{ text: `Búsqueda del usuario: ${q}` }],
@@ -56,7 +58,7 @@ export async function POST(request) {
     }
     if (!terminos.length) throw new ErrorIA("La IA no sugirió términos. Intenta con otras palabras.");
     const resultado = { terminos: terminos.slice(0, 6) };
-    await guardarConsulta(clave, "ampliar", { q }, resultado, modelo);
+    await guardarConsulta(clave, "ampliar", { q }, resultado, modelo, { usuario, propia });
     return Response.json({ ...resultado, guardado: false });
   } catch (e) {
     const estado = e instanceof ErrorIA ? e.estado : 500;

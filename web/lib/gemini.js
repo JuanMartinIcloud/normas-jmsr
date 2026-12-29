@@ -7,6 +7,7 @@
 import { Aviso } from "./errores";
 import { after } from "next/server";
 import { ejecutar, URL_PRINCIPAL } from "./bases";
+import { claveIAde } from "./privado";
 
 const API = process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta";
 const SUBIDA = "https://generativelanguage.googleapis.com/upload/v1beta/files";
@@ -88,8 +89,9 @@ function aJSON(texto) {
 }
 
 // Sube un PDF grande a Gemini (archivos de mas de ~15 MB no caben dentro del pedido)
-async function subirArchivo(buffer, nombre, tipo = "application/pdf") {
-  const k = clave();
+async function subirArchivo(buffer, nombre, tipo = "application/pdf", usuario = null) {
+  // Con la clave propia del usuario si la tiene (un archivo subido con una clave solo lo ve esa clave)
+  const k = (usuario ? await claveIAde(usuario).catch(() => null) : null) || clave();
   const inicio = await fetch(SUBIDA, {
     method: "POST",
     headers: {
@@ -130,11 +132,11 @@ async function subirArchivo(buffer, nombre, tipo = "application/pdf") {
 // Convierte un PDF en una "parte" del pedido: pequeño = dentro del pedido; grande = subido aparte.
 // El pedido completo no puede pasar de 20 MB, por eso solo van dentro los de hasta 2 MB
 // (como maximo se unen 6 documentos: 6 x 2 MB, mas lo que agrega la codificacion, cabe holgado).
-export async function partePDF(buffer, nombre) {
+export async function partePDF(buffer, nombre, usuario = null) {
   if (buffer.length <= 2 * 1024 * 1024) {
     return { inline_data: { mime_type: "application/pdf", data: buffer.toString("base64") } };
   }
-  return subirArchivo(buffer, nombre);
+  return subirArchivo(buffer, nombre, "application/pdf", usuario);
 }
 
 // Modelos que respondieron "cupo agotado" (429): se saltan por 10 minutos para no perder tiempo en ellos
@@ -151,8 +153,17 @@ const SALTO_SATURADO = 2 * 60 * 1000;
  * intentoMs: tiempo maximo de espera de cada modelo; si uno se demora o esta saturado, se pasa al siguiente.
  * Devuelve { datos, modelo }.
  */
-export async function generarJSON({ instrucciones, partes, esquema, maxTokens = 16384, limiteMs = 50000, intentoMs, perfil = "usuario", origen = "web" }) {
-  const k = clave();
+// usuario: si se indica y ese usuario conecto su propia clave de Gemini (Mi cuenta), se usa la suya (con los
+// modelos Flash primero) y la respuesta lleva propia: true (quien llama la guarda como privada de ese usuario).
+export async function generarJSON({ instrucciones, partes, esquema, maxTokens = 16384, limiteMs = 50000, intentoMs, perfil = "usuario", origen = "web", usuario = null }) {
+  const propia = usuario ? await claveIAde(usuario).catch(() => null) : null;
+  const k = propia || clave();
+  if (propia) {
+    perfil = "usuario";
+    origen = `${origen} (clave propia)`;
+  }
+  // El estado de cada modelo (agotado, saturado) es distinto para cada clave
+  const id = (m) => (propia ? `u${usuario.id}:${m}` : m);
   const fin = Date.now() + limiteMs;
   const tope = intentoMs || Math.max(15000, Math.floor(limiteMs / 3));
   const cuerpo = {
@@ -167,10 +178,10 @@ export async function generarJSON({ instrucciones, partes, esquema, maxTokens = 
   };
   const errores = [];
   let hubo400 = false;
-  let lista = modelos(perfil).filter((m) => !(agotados.get(m) > Date.now()));
+  let lista = modelos(perfil).filter((m) => !(agotados.get(id(m)) > Date.now()));
   if (!lista.length) lista = modelos(perfil);
   // Los saturados van al final (no se descartan: si los demas fallan, igual se prueban)
-  lista = [...lista.filter((m) => !(ocupados.get(m) > Date.now())), ...lista.filter((m) => ocupados.get(m) > Date.now())];
+  lista = [...lista.filter((m) => !(ocupados.get(id(m)) > Date.now())), ...lista.filter((m) => ocupados.get(id(m)) > Date.now())];
   const vueltas = [...lista.map((m) => [m, true]), ...lista.map((m) => [m, false])];
   const reintentados = new Set();
   for (let i = 0; i < vueltas.length; i++) {
@@ -194,7 +205,7 @@ export async function generarJSON({ instrucciones, partes, esquema, maxTokens = 
     } catch (e) {
       errores.push(`${modelo}: ${e.name === "TimeoutError" ? "no respondió a tiempo" : e.message}`);
       registrar(modelo, "error", null, origen);
-      ocupados.set(modelo, Date.now() + SALTO_SATURADO);
+      ocupados.set(id(modelo), Date.now() + SALTO_SATURADO);
       continue; // demora o falla de conexion: siguiente modelo
     }
     if (r.status === 429) {
@@ -203,7 +214,7 @@ export async function generarJSON({ instrucciones, partes, esquema, maxTokens = 
       const texto = await r.text().catch(() => "");
       if (/PerDay|per day|daily/i.test(texto)) {
         registrar(modelo, "cupo_dia", 429, origen);
-        agotados.set(modelo, Date.now() + 60 * 60 * 1000);
+        agotados.set(id(modelo), Date.now() + 60 * 60 * 1000);
         errores.push(`${modelo}: HTTP 429 límite del día`);
         continue;
       }
@@ -228,7 +239,7 @@ export async function generarJSON({ instrucciones, partes, esquema, maxTokens = 
           .map((p) => p.text || "")
           .join("");
         if (!texto.trim()) throw new Error(`respuesta vacía (${cand ? cand.finishReason : "sin candidatos"})`);
-        return { datos: aJSON(texto), modelo };
+        return { datos: aJSON(texto), modelo, propia: Boolean(propia) };
       } catch (e) {
         errores.push(`${modelo}: ${e.message}`);
         continue;
@@ -237,10 +248,13 @@ export async function generarJSON({ instrucciones, partes, esquema, maxTokens = 
     const detalle = (await r.text().catch(() => "")).slice(0, 300);
     errores.push(`${modelo}: HTTP ${r.status} ${detalle}`);
     if ((r.status === 400 || r.status === 401 || r.status === 403) && /API key|API_KEY|credential/i.test(detalle)) {
-      throw new ErrorIA("La clave GEMINI_API_KEY de Vercel no es válida.", 503);
+      throw new ErrorIA(
+        propia ? "Google rechazó tu clave de Gemini. Revísala o quítala en «Mi cuenta»." : "La clave GEMINI_API_KEY de Vercel no es válida.",
+        503
+      );
     }
     if (r.status === 400) hubo400 = true;
-    if (r.status >= 500) ocupados.set(modelo, Date.now() + SALTO_SATURADO);
+    if (r.status >= 500) ocupados.set(id(modelo), Date.now() + SALTO_SATURADO);
     // 404 (modelo no existe), 400, 5xx (saturado): probar el siguiente modelo
   }
   const cupo = errores.some((e) => /HTTP 429/.test(e));

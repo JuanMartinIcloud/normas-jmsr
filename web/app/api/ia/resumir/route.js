@@ -71,7 +71,8 @@ function limpiarGrupo(g, validas) {
 }
 
 export async function POST(request) {
-  if (!(await usuarioActual())) return Response.json({ error: "Ingresa con tu usuario.", ingresar: true }, { status: 401 });
+  const usuario = await usuarioActual();
+  if (!usuario) return Response.json({ error: "Ingresa con tu usuario.", ingresar: true }, { status: 401 });
   const inicio = Date.now();
   let cuerpo;
   try {
@@ -142,7 +143,7 @@ export async function POST(request) {
       proyectos: { total: tp.n, incluidas: proyectos.length },
     };
     const clave = claveDe("resumir", { ambito, fn: filtrosN, fp: filtrosP, ids: Object.keys(referencias) });
-    const guardada = await buscarGuardada(clave);
+    const guardada = await buscarGuardada(clave, usuario);
     if (guardada) {
       return Response.json({ ...guardada.resultado, referencias, totales, modelo: guardada.modelo, guardado: true });
     }
@@ -179,7 +180,8 @@ export async function POST(request) {
     }
     if (!proyectos.length) lineas.push("(ninguno)");
 
-    const { datos, modelo } = await generarJSON({
+    const { datos, modelo, propia } = await generarJSON({
+      usuario,
       origen: "resumir",
       instrucciones: INSTRUCCIONES,
       partes: [{ text: lineas.join("\n") }],
@@ -192,7 +194,7 @@ export async function POST(request) {
       normas: limpiarGrupo(datos.normas, validas),
       proyectos: limpiarGrupo(datos.proyectos, validas),
     };
-    await guardarConsulta(clave, "resumir", { ambito, fn: filtrosN, fp: filtrosP }, resultado, modelo);
+    await guardarConsulta(clave, "resumir", { ambito, fn: filtrosN, fp: filtrosP }, resultado, modelo, { usuario, propia });
     return Response.json({ ...resultado, referencias, totales, modelo, guardado: false });
   } catch (e) {
     const estado = e instanceof ErrorIA ? e.estado : 500;

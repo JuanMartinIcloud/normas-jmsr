@@ -7,6 +7,7 @@ Asi las claves se escriben una sola vez (en los secretos de GitHub) y nadie tien
 Necesita el secreto VERCEL_TOKEN (una clave de Vercel). Nunca imprime ninguna clave.
 """
 import os
+import secrets
 import sys
 
 import requests
@@ -66,6 +67,18 @@ def main():
         pedir("POST", f"/v10/projects/{proyecto['id']}/env?upsert=true",
               json={"key": clave, "value": valor, "type": "encrypted", "target": ["production", "preview"]})
         print(f"  {clave}: guardada en Vercel")
+    # Llave de cifrado de lo privado de cada usuario (su clave de IA y lo que procesa con ella). Se crea UNA sola
+    # vez, al azar, y solo existe en Vercel (no en la base de datos ni en GitHub). Nunca se reemplaza: si se
+    # cambiara, lo cifrado antes ya no se podria leer.
+    existentes = {e.get("key") for e in pedir("GET", f"/v9/projects/{proyecto['id']}/env").get("envs", [])}
+    if "LLAVE_PRIVADA" in existentes:
+        print("  LLAVE_PRIVADA: ya existe en Vercel (no se cambia)")
+    else:
+        llave = secrets.token_hex(32)
+        print(f"::add-mask::{llave}")
+        pedir("POST", f"/v10/projects/{proyecto['id']}/env",
+              json={"key": "LLAVE_PRIVADA", "value": llave, "type": "sensitive", "target": ["production", "preview"]})
+        print("  LLAVE_PRIVADA: creada en Vercel")
     faltan = [c for c in ("GEMINI_API_KEY", "GITHUB_TAREAS") if c not in valores]
     if faltan:
         print(f"::warning::Todavia no estan en los secretos de GitHub: {', '.join(faltan)}")

@@ -8,6 +8,8 @@ import { cargarResumen, fechasConResumen, ayerLima } from "../../lib/resumenes";
 import ResumenIA from "../ResumenIA";
 import BotonResumir from "../BotonResumir";
 import Marcar from "../Marcar";
+import Derogacion from "../Derogacion";
+import { VIGENCIAS, derogacionesDe, avanceDerogaciones } from "../../lib/derogaciones";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +26,7 @@ function enlace(f, cambios = {}) {
   if (base.refinar && base.refinar.length) qs.set("y", base.refinar.join("|"));
   if (base.pregunta) qs.set("pregunta", base.pregunta);
   if (base.orden) qs.set("orden", base.orden);
+  if (base.vigencia) qs.set("v", base.vigencia);
   if (base.pagina && base.pagina > 1) qs.set("p", String(base.pagina));
   const s = qs.toString();
   return s ? `/?${s}` : "/";
@@ -53,6 +56,9 @@ async function cargar(f) {
     consultarGuardado(`SELECT count(*)::int AS n FROM normas ${where}`, params),
   ]);
 
+  // Derogaciones de las normas mostradas (quien las derogo y a quien derogan) y avance de esa revision
+  const [derog, avanceDerog] = await Promise.all([derogacionesDe(filas.map((n) => n.id)), avanceDerogaciones()]);
+
   let frags = {};
   try {
     frags = await fragmentos("N", filas.map((n) => n.hash_unico), [f.q, ...f.terminos, ...f.refinar]);
@@ -61,7 +67,7 @@ async function cargar(f) {
   }
   // Si con los filtros puestos (fecha, año, sector...) no sale nada, cuenta cuántas hay en todas las fechas
   let sinFiltros = 0;
-  const otrosFiltros = f.fecha || f.desde || f.hasta || f.anio || f.sector || f.rubro || f.tipo || f.central || f.leyes;
+  const otrosFiltros = f.fecha || f.desde || f.hasta || f.anio || f.sector || f.rubro || f.tipo || f.central || f.leyes || f.vigencia;
   if (f.q && total[0].n === 0 && otrosFiltros) {
     const g = { q: f.q, terminos: f.terminos, refinar: f.refinar, clavesTexto: f.clavesTexto, clavesRefinar: f.clavesRefinar, clavesTodas: f.clavesTodas };
     const w = construirWhere(g);
@@ -72,7 +78,7 @@ async function cargar(f) {
       sinFiltros = 0;
     }
   }
-  return { resumen: resumen[0], anios, sectores, rubros, tipos, filas, total: total[0].n, frags, sinFiltros };
+  return { resumen: resumen[0], anios, sectores, rubros, tipos, filas, total: total[0].n, frags, sinFiltros, derog, avanceDerog };
 }
 
 function Opciones({ lista }) {
@@ -124,13 +130,13 @@ export default async function Pagina({ searchParams: parametros }) {
     );
   }
 
-  const { resumen, anios, sectores, rubros, tipos, filas, total, frags, sinFiltros } = datos;
+  const { resumen, anios, sectores, rubros, tipos, filas, total, frags, sinFiltros, derog, avanceDerog } = datos;
   const paginas = Math.min(100, Math.max(1, Math.ceil(total / POR_PAGINA))); // se navega hasta la pagina 100 (para mas, afinar la busqueda)
   const hoy = hoyLima();
   const csv = enlace(f, { pagina: 1 }).replace("/?", "/api/csv?").replace(/^\/$/, "/api/csv");
   const hayFiltros =
     f.q || f.fecha || f.desde || f.hasta || f.anio || f.sector || f.rubro || f.tipo || f.central || f.leyes ||
-    f.terminos.length > 0 || f.refinar.length > 0;
+    f.vigencia || f.terminos.length > 0 || f.refinar.length > 0;
 
   // Resumen con IA: solo en la portada (sin filtros, primera pagina).
   // Si falla, la pagina sigue funcionando sin el resumen.
@@ -216,6 +222,14 @@ export default async function Pagina({ searchParams: parametros }) {
           <select name="tipo" defaultValue={f.tipo}><Opciones lista={tipos} /></select>
         </label>
         <label>
+          Vigencia
+          <select name="v" defaultValue={f.vigencia}>
+            {VIGENCIAS.map((o) => (
+              <option key={o.valor} value={o.valor}>{o.texto}</option>
+            ))}
+          </select>
+        </label>
+        <label>
           Fecha exacta
           <input type="date" name="fecha" defaultValue={f.fecha} />
         </label>
@@ -242,6 +256,23 @@ export default async function Pagina({ searchParams: parametros }) {
         </div>
       </form>
 
+      {f.vigencia && (
+        <div className="ia-aviso derog-aviso">
+          <strong>Sobre la vigencia:</strong> la detecta la IA leyendo lo que dicen las normas posteriores
+          («Derógase…», «Abrógase…», «Déjese sin efecto…»). No detecta las derogaciones tácitas (cuando una norma
+          contradice a otra sin decirlo), ni las hechas por normas que no están en este sistema. No es fuente oficial:
+          para un dato decisivo, confirma en el{" "}
+          <a href="https://spij.minjus.gob.pe" target="_blank" rel="noopener noreferrer">SPIJ del Ministerio de Justicia</a>.
+          {avanceDerog && (
+            <>
+              {" "}
+              {avanceDerog.revisadas > 0
+                ? `Avance: ${avanceDerog.revisadas.toLocaleString("es-PE")} de ${resumen.total.toLocaleString("es-PE")} normas revisadas (publicadas desde el ${String(avanceDerog.desde || "").split("-").reverse().join("/")}); ${avanceDerog.derogaciones.toLocaleString("es-PE")} derogaciones encontradas. Una norma que figura como vigente puede haber sido derogada por otra que todavía no se revisó.`
+                : "La revisión todavía no empezó."}
+            </>
+          )}
+        </div>
+      )}
       {f.avisoTexto && (
         <p className="ia-aviso">Una parte de la búsqueda dentro de los documentos tardó demasiado y se omitió; los resultados pueden estar incompletos.</p>
       )}
@@ -294,7 +325,7 @@ export default async function Pagina({ searchParams: parametros }) {
           filtros={{
             q: f.q, fecha: f.fecha, desde: f.desde, hasta: f.hasta, anio: f.anio, sector: f.sector,
             rubro: f.rubro, tipo: f.tipo, central: f.central ? "1" : "", leyes: f.leyes ? "1" : "",
-            t: f.terminos.join("|"), y: f.refinar.join("|"), orden: f.orden,
+            t: f.terminos.join("|"), y: f.refinar.join("|"), orden: f.orden, v: f.vigencia,
           }}
         />
       )}
@@ -322,6 +353,7 @@ export default async function Pagina({ searchParams: parametros }) {
               </div>
               <p className="sumilla">{n.sumilla}</p>
               <Fragmento texto={frags[n.hash_unico]} />
+              <Derogacion derogadaPor={derog.derogadaPor[String(n.id)]} deroga={derog.deroga[String(n.id)]} />
               <div className="etiquetas">
                 <Marcar
                   tipo="N"

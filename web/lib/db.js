@@ -2,6 +2,7 @@ import { unstable_noStore as sinCache } from "next/cache";
 import { ejecutar, ejecutarGuardado, URL_PRINCIPAL } from "./bases";
 import { clavesPorTexto, clavesPorGrupos } from "./textos";
 import { Aviso } from "./errores";
+import { condicionVigencia, VIGENCIAS } from "./derogaciones";
 
 // Consulta a la base principal, en el momento (para escribir o leer datos que deben estar al dia:
 // usuarios, sesiones, busquedas guardadas, estado del informe)
@@ -53,6 +54,7 @@ export function leerFiltros(sp = {}) {
     refinar: leerTerminos(sp.y),
     pregunta: v("pregunta").slice(0, 300),
     orden: ["r", "f"].includes(v("orden")) ? v("orden") : "",
+    vigencia: VIGENCIAS.some((x) => x.valor && x.valor === v("v")) ? v("v") : "",
     pagina,
   };
 }
@@ -76,6 +78,8 @@ export function construirWhere(f) {
   if (f.rubro) cond.push(`rubro = ${p(f.rubro)}`);
   if (f.tipo) cond.push(`translate(lower(tipo), 'áéíóúü', 'aeiouu') = translate(lower(${p(f.tipo)}), 'áéíóúü', 'aeiouu')`);
   if (f.central) cond.push(`sector NOT IN ('Gobiernos Locales', 'Gobiernos Regionales')`);
+  // Vigencia (normas derogadas, ver lib/derogaciones.js)
+  if (f.vigencia) cond.push(condicionVigencia(f.vigencia));
   // Leyes y normas con rango de ley: Ley, Decreto Legislativo, Decreto de Urgencia, Resolución Legislativa
   if (f.leyes) {
     cond.push(`tipo ~* '^(ley|decreto legislativo|decreto de urgencia|resoluci[oóÓ]n legislativa)( |$)'`);

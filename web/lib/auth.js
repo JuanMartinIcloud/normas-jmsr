@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { volverSeguro } from "./volver";
 import { consultar } from "./db";
 import { Aviso } from "./errores";
+import { asegurarTablas, avisar } from "./privado";
 
 // Acceso con usuario y contraseña (todo el sitio lo exige).
 // - Las contraseñas se guardan cifradas (scrypt con sal), nunca en texto plano.
@@ -146,8 +147,36 @@ async function registrarUso(id) {
   }
 }
 
+// Equipo (navegador) desde el que se entra: si es uno nuevo para ese usuario, se le avisa (web y correo).
+// Asi, si alguien entra a su cuenta (por ejemplo con una contraseña temporal), el usuario se entera.
+let columnaEquipo = false;
+async function revisarEquipo(u) {
+  try {
+    const galletas = await cookies();
+    let equipo = galletas.get("equipo")?.value || "";
+    if (!/^[0-9a-f]{32}$/.test(equipo)) equipo = randomBytes(16).toString("hex");
+    galletas.set("equipo", equipo, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 5 * 365 * 86400 });
+    if (!columnaEquipo) {
+      await consultar(`ALTER TABLE ingresos ADD COLUMN IF NOT EXISTS equipo TEXT`);
+      columnaEquipo = true;
+    }
+    const [previo] = await consultar(`SELECT count(*) FILTER (WHERE equipo IS NOT NULL)::int AS n, count(*) FILTER (WHERE equipo = $2)::int AS mismo
+                                      FROM ingresos WHERE usuario_id = $1 AND creado_en > now() - interval '1 year'`, [Number(u.id), equipo]);
+    await consultar(`UPDATE ingresos SET equipo = $2 WHERE id = (SELECT max(id) FROM ingresos WHERE usuario_id = $1)`, [Number(u.id), equipo]);
+    const h = await headers();
+    const navegador = String(h.get("user-agent") || "").replace(/\s+/g, " ").slice(0, 120);
+    // Solo si ya habia equipos conocidos (el primer ingreso tras este cambio solo registra el equipo)
+    if (previo.n > 0 && previo.mismo === 0) {
+      await avisar(u.id, "ingreso_equipo_nuevo", `Alguien entró a tu cuenta desde un equipo o navegador nuevo (${navegador || "desconocido"}).`);
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+
 export async function iniciarSesion(u) {
   await registrarIngreso(u.id);
+  await revisarEquipo(u);
   const exp = Date.now() + DURACION_DIAS * 86400000;
   const datos = `${u.id}.${exp}`;
   const [f] = await consultar(`SELECT clave_hash FROM usuarios WHERE id = $1`, [Number(u.id)]);
@@ -169,7 +198,22 @@ export const usuarioActual = cache(async () => {
   const [id, exp, firma] = partes;
   if (!/^\d+$/.test(id) || Number(exp) < Date.now()) return null;
   if (!/^[0-9a-f]{64}$/.test(firma)) return null;
-  const filas = await consultar(`SELECT id, usuario, nombre, rol, clave_hash FROM usuarios WHERE id = $1 AND activo`, [Number(id)]);
+  try {
+    await asegurarTablas(); // columnas correo y debe_cambiar_clave (una vez por instancia)
+  } catch (e) {
+    console.error(e);
+  }
+  let filas;
+  try {
+    filas = await consultar(
+      `SELECT id, usuario, nombre, rol, clave_hash, coalesce(debe_cambiar_clave, false) AS debe_cambiar_clave
+       FROM usuarios WHERE id = $1 AND activo`,
+      [Number(id)]
+    );
+  } catch (e) {
+    // Si la columna nueva todavia no existiera, se sigue como antes (nunca se impide entrar por esto)
+    filas = await consultar(`SELECT id, usuario, nombre, rol, clave_hash FROM usuarios WHERE id = $1 AND activo`, [Number(id)]);
+  }
   if (!filas.length) return null;
   const { clave_hash, ...u } = filas[0];
   const esperada = firmar(`${id}.${exp}`, `${await secreto()}|${clave_hash}`);

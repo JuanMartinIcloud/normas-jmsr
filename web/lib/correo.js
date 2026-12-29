@@ -40,6 +40,10 @@ export async function enviarCorreo({ para, asunto, html }) {
     port: 465,
     secure: true,
     auth: { user: usuario, pass: process.env.CORREO_CLAVE.trim().replace(/\s+/g, "") },
+    // Tiempos maximos cortos: un servidor de correo lento nunca debe colgar la web
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
   });
   await t.sendMail({ from: `Monitoreo empresarial <${usuario}>`, to: para.join(", "), subject: asunto, html });
 }
