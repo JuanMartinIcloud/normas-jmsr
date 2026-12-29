@@ -45,6 +45,27 @@ class SinRespuesta(Exception):
     """La IA no respondio (cupo del dia agotado o saturada): se sigue en la proxima ejecucion."""
 
 
+_conn = [None]
+
+
+def conexion():
+    """Conexion a la base principal, comprobada: si se corto (la tarea espera mucho a la IA), se abre otra."""
+    c = _conn[0]
+    if c is not None and not c.closed:
+        try:
+            with c.cursor() as cur:
+                cur.execute("SELECT 1")
+            c.commit()
+            return c
+        except psycopg2.Error:
+            try:
+                c.close()
+            except psycopg2.Error:
+                pass
+    _conn[0] = db.conectar()
+    return _conn[0]
+
+
 def limpio(v):
     """La base de datos no acepta el caracter NUL (0x00)."""
     return v.replace("\x00", "").strip() if isinstance(v, str) else v
@@ -286,14 +307,14 @@ def procesar(conn, max_consultas, minutos, desde=None, hasta=None, mostrar=False
         if time.time() > fin - 120:
             motivo_fin = "se acabo el tiempo de esta ejecucion"
             break
-        filas = [f for f in pendientes(conn, LOTE_LECTURA + len(saltar), desde, hasta) if f[0] not in saltar]
+        filas = [f for f in pendientes(conexion(), LOTE_LECTURA + len(saltar), desde, hasta) if f[0] not in saltar]
         if not filas:
             break
         candidatas, sin, espera = clasificar(filas, hoy)
         saltar.update(espera)   # recientes sin texto completo: se revisan otra noche
         # Las que no mencionan derogaciones quedan revisadas de inmediato
         if sin:
-            _, n = guardar(conn, [], {}, None, sin)
+            _, n = guardar(conexion(), [], {}, None, sin)
             revisadas += n
         parar = False
         for i in range(0, len(candidatas), LOTE_IA):
@@ -310,7 +331,7 @@ def procesar(conn, max_consultas, minutos, desde=None, hasta=None, mostrar=False
                 motivo_fin, parar = f"la IA no respondio ({str(e)[:200]})", True
                 break
             consultas += 1
-            filas_d, n = guardar(conn, grupo, respuestas, modelo, [])
+            filas_d, n = guardar(conexion(), grupo, respuestas, modelo, [])
             for f, _, _ in grupo:
                 if str(f[0]) not in respuestas:
                     saltar.add(f[0])
@@ -326,7 +347,7 @@ def procesar(conn, max_consultas, minutos, desde=None, hasta=None, mostrar=False
                           f"      motivo: {x[10]}\n      cita: {x[11][:200]}")
         if parar:
             break
-    with conn.cursor() as cur:
+    with conexion().cursor() as cur:
         cur.execute("""SELECT count(*), max(fecha) FROM normas n
                        WHERE NOT EXISTS (SELECT 1 FROM derogacion_revision r WHERE r.norma_id = n.id)""")
         falta, desde_falta = cur.fetchone()
@@ -369,7 +390,7 @@ def main():
     ap.add_argument("--max-consultas", type=int, default=200)
     ap.add_argument("--max-minutos", type=int, default=120)
     a = ap.parse_args()
-    conn = db.conectar()
+    conn = conexion()
     if a.modo == "contar":
         contar(conn)
         return
