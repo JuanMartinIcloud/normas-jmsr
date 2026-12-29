@@ -1,0 +1,31 @@
+name: Respaldo de bases
+
+# Copia exacta de las 8 bases de Neon (una rama "respaldo-..." en cada una). No cambia la base en uso.
+on:
+  workflow_dispatch:
+    inputs:
+      etiqueta:
+        description: "Nombre opcional del respaldo (por defecto, la fecha y hora)"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths: [".github/workflows/respaldo_bases.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  respaldo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      ETIQUETA: ${{ inputs.etiqueta }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python herramientas/respaldo_bases.py
