@@ -17,6 +17,7 @@ Tareas (hora de Lima):
   03:20  Resumen diario con IA (resumen.yml), despues de la descarga de normas
   03:40  Monitoreo por areas: pedidos, mes en curso y meses anteriores (areas.yml), despues del resumen y del Congreso
   04:00  Texto completo de lo nuevo (indexar.yml), despues del resumen
+  04:20  Normas derogadas con IA (derogaciones.yml), despues del resumen
   05:00  Busquedas guardadas (busquedas.yml), despues del resumen
   05:30  Lectura de escaneados (ocr.yml), despues del texto completo
   06:00  Alarma de consumo (vigilar.yml)
@@ -48,6 +49,8 @@ TAREAS = [
     # que asi tambien se analizan esa noche. Ademas, a esa hora ya se renovo el cupo diario de la IA.
     ("areas.yml", 3, 40, {"modo": "diario"}, ("resumen.yml", "congreso.yml"), None),
     ("indexar.yml", 4, 0, {}, "resumen.yml", None),
+    # Normas derogadas: hasta 250 consultas a la IA por noche (normas nuevas y, hacia atras, la historia)
+    ("derogaciones.yml", 4, 20, {}, "resumen.yml", None),
     ("busquedas.yml", 5, 0, {}, "resumen.yml", None),
     ("cupos.yml", 5, 0, {}, None, None),
     ("ocr.yml", 5, 30, {}, "indexar.yml", None),
