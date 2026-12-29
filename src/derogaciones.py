@@ -209,7 +209,8 @@ def buscar_norma(cur, d, fecha, propia):
     if not claves:
         return None
     cur.execute("""SELECT id, tipo, fecha FROM normas
-                   WHERE regexp_replace(upper(numero), '[^0-9A-Z]', '', 'g') = ANY(%s) AND fecha <= %s AND id <> %s
+                   WHERE regexp_replace(upper(regexp_replace(numero, '\\s+y\\s+.*$', '', 'i')), '[^0-9A-Z]', '', 'g') = ANY(%s)
+                     AND fecha <= %s AND id <> %s
                    ORDER BY fecha DESC LIMIT 20""", (claves, fecha, propia))
     filas = cur.fetchall()
     t = _tipo(d.get("tipo"))
@@ -234,6 +235,7 @@ def guardar(conn, candidatas, respuestas, modelo, sin):
             for d in lista:
                 if not limpio(d.get("numero")) and not limpio(d.get("nombre")):
                     continue
+                d["numero"] = re.sub(r"^\s*(N[°ºo]\.?|Nro\.?|N[uú]mero)\s*", "", limpio(d.get("numero")) or "", flags=re.I)
                 alcance = "parcial" if str(d.get("alcance", "")).lower().startswith("parc") else "total"
                 cita_nombre = limpio(d.get("nombre")) or " ".join(x for x in [limpio(d.get("tipo")), "N°", limpio(d.get("numero"))] if x)
                 filas_derog.append((f[0], f[1], buscar_norma(cur, d, f[1], f[0]), limpio(d.get("tipo")), limpio(d.get("numero")),
@@ -325,15 +327,16 @@ def procesar(conn, max_consultas, minutos, desde=None, hasta=None, mostrar=False
         if parar:
             break
     with conn.cursor() as cur:
-        cur.execute("SELECT min(fecha) FROM normas n WHERE NOT EXISTS (SELECT 1 FROM derogacion_revision r WHERE r.norma_id = n.id)"
-                    " AND n.fecha < current_date - %s", (ESPERA_TEXTO,))
-        falta = cur.fetchone()[0]
+        cur.execute("""SELECT count(*), max(fecha) FROM normas n
+                       WHERE NOT EXISTS (SELECT 1 FROM derogacion_revision r WHERE r.norma_id = n.id)""")
+        falta, desde_falta = cur.fetchone()
     print(f"Normas revisadas: {revisadas} ({candidatas_total} mencionaban derogaciones y las leyo la IA en {consultas} consultas)")
     print(f"Derogaciones encontradas: {derog} ({enlazadas} enlazadas a la norma derogada; el resto no esta en el sistema)")
     print(f"Termino porque {motivo_fin}.")
     if saltar:
         print(f"Quedan para otra noche: {len(saltar)} normas (recientes sin texto completo todavia, o que la IA no respondio)")
-    print("Historia: completa" if not falta else f"Historia: falta revisar desde {falta} hacia atras")
+    print("Historia: completa" if not falta else
+          f"Historia: faltan {falta} normas por revisar (se sigue hacia atras desde las publicadas el {desde_falta})")
 
 
 def contar(conn):
@@ -375,6 +378,11 @@ def main():
     if n:
         print(f"Derogaciones de normas que antes no estaban en el sistema, ahora enlazadas: {n}")
     if a.modo == "prueba":
+        # La prueba rehace el rango desde cero (para ver el resultado con los ultimos cambios)
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM derogaciones WHERE fecha BETWEEN %s AND %s", (a.desde, a.hasta))
+            cur.execute("DELETE FROM derogacion_revision WHERE fecha BETWEEN %s AND %s", (a.desde, a.hasta))
+        conn.commit()
         procesar(conn, a.max_consultas, a.max_minutos, a.desde, a.hasta, mostrar=True)
     else:
         procesar(conn, a.max_consultas, a.max_minutos)

@@ -51,7 +51,11 @@ _ETAPAS = [
     ("-- Etapa 18:", """SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
                                      AND table_name = 'area_cobertura' AND column_name = 'segunda_en')"""),
     ("-- Etapa 19:", """SELECT EXISTS (SELECT 1 FROM pg_indexes
-                                     WHERE schemaname = 'public' AND indexname = 'idx_normas_numero_limpio')"""),
+                                     WHERE schemaname = 'public' AND indexname = 'idx_normas_numero_limpio')
+                         OR EXISTS (SELECT 1 FROM pg_indexes
+                                    WHERE schemaname = 'public' AND indexname = 'idx_normas_numero_clave')"""),
+    ("-- Etapa 20:", """SELECT EXISTS (SELECT 1 FROM pg_indexes
+                                     WHERE schemaname = 'public' AND indexname = 'idx_normas_numero_clave')"""),
 ]
 
 

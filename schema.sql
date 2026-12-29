@@ -402,3 +402,10 @@ CREATE TABLE IF NOT EXISTS derogacion_revision (
 CREATE INDEX IF NOT EXISTS idx_derog_rev_fecha ON derogacion_revision (fecha);
 -- Para hallar la norma citada por su numero (sin espacios ni simbolos: «012-2019-EM» -> «0122019EM»)
 CREATE INDEX IF NOT EXISTS idx_normas_numero_limpio ON normas (regexp_replace(upper(numero), '[^0-9A-Z]', '', 'g'));
+
+-- ---------------------------------------------------------------------------
+-- Etapa 20: buscar la norma citada aunque su numero en El Peruano traiga algo mas («300-2026-MDMM y Acuerdo N° 284»)
+-- ---------------------------------------------------------------------------
+DROP INDEX IF EXISTS idx_normas_numero_limpio;
+CREATE INDEX IF NOT EXISTS idx_normas_numero_clave ON normas
+    (regexp_replace(upper(regexp_replace(numero, '\s+y\s+.*$', '', 'i')), '[^0-9A-Z]', '', 'g'));
