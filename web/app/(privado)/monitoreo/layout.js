@@ -1,6 +1,5 @@
 import { redirect } from "next/navigation";
 import { usuarioActual } from "../../../lib/auth";
-import BotonSalir from "./BotonSalir";
 
 export const metadata = { title: "Herramientas" };
 
@@ -18,9 +17,6 @@ export default async function LayoutMonitoreo({ children }) {
     <main className="contenedor">
       <div className="barra-mon">
         <strong>Herramientas</strong>
-        <span className="usuario-mon">
-          {u.nombre} · <BotonSalir />
-        </span>
       </div>
       <nav className="atajos" aria-label="Monitoreo">
         <a className="atajo" href="/areas">Monitoreo por áreas</a>
