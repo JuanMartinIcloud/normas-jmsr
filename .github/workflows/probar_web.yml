@@ -1,0 +1,22 @@
+name: Probar web
+
+# Entra a la web con un usuario de prueba temporal (se crea y se borra) y revisa las paginas principales.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install psycopg2-binary requests
+      - run: python herramientas/probar_web.py
