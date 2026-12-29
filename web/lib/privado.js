@@ -10,7 +10,7 @@ import { after } from "next/server";
 // - Lo que se procesa con su clave se guarda cifrado y solo se le muestra a el (ni otros usuarios ni el
 //   administrador lo ven en la web).
 // - La llave de cifrado (LLAVE_PRIVADA) esta en Vercel, NO en la base de datos: con la base sola no se puede leer
-//   nada. Cada usuario tiene su propia llave, derivada de esa.
+//   nada. Cada usuario tiene su propia llave, derivada de esa. (La crea la tarea «Configurar Vercel».)
 // - Si alguien restablece la contraseña de un usuario, o entra a su cuenta desde un equipo nuevo, el usuario
 //   recibe un aviso (en la web y por correo, si tiene correo).
 
