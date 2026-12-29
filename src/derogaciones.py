@@ -30,8 +30,6 @@ import gemini
 
 # Frases que indican una derogacion (para la base de datos, sin distinguir mayusculas)
 PATRON_SQL = r"der[oóÓ]g|abrog|sin\s+efecto"
-# (PostgreSQL admite como maximo {0,255} por repeticion: por eso se encadenan)
-EXTRACTO_SQL = r"(.{0,250}.{0,100}(?:der[oóÓ]g|abrog|sin\s+efecto).{0,250}.{0,250}.{0,150})"
 PATRON = re.compile(r"der[oó]g|abrog|sin\s+efecto", re.I)
 LOTE_LECTURA = 300      # normas que se leen de la base por vuelta
 LOTE_IA = 10            # normas por consulta a la IA
@@ -83,12 +81,16 @@ def extractos(claves):
         try:
             c = psycopg2.connect(url, connect_timeout=60)
             cur = c.cursor()
-            cur.execute("""SELECT clave, estado,
-                                  CASE WHEN estado = 'ok' AND texto ~* %(p)s THEN
-                                       left((SELECT string_agg(m[1], ' (...) ')
-                                             FROM regexp_matches(texto, %(x)s, 'gi') AS m), %(max)s) END
-                           FROM documentos WHERE tipo = 'N' AND clave = ANY(%(k)s)""",
-                        {"p": PATRON_SQL, "x": EXTRACTO_SQL, "max": MAX_EXTRACTO, "k": list(claves)})
+            # Pasajes: hasta 8 apariciones de la frase, 350 caracteres antes y 650 despues de cada una
+            cur.execute("""SELECT d.clave, d.estado,
+                                  CASE WHEN d.estado = 'ok' AND d.texto ~* %(p)s THEN
+                                       left((SELECT string_agg(substring(d.texto FROM greatest(1, x.pos - 350) FOR 1000), ' (...) '
+                                                               ORDER BY x.pos)
+                                             FROM (SELECT regexp_instr(d.texto, %(p)s, 1, k, 0, 'i') AS pos
+                                                   FROM generate_series(1, 8) k) x
+                                             WHERE x.pos > 0), %(max)s) END
+                           FROM documentos d WHERE d.tipo = 'N' AND d.clave = ANY(%(k)s)""",
+                        {"p": PATRON_SQL, "max": MAX_EXTRACTO, "k": list(claves)})
             for k, estado, pasajes in cur.fetchall():
                 if k not in salida or salida[k][0] != "ok":
                     salida[k] = (estado, pasajes)
