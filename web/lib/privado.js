@@ -87,7 +87,7 @@ export async function probarClave(clave) {
 
 export async function guardarClaveIA(usuarioId, clave) {
   const k = String(clave || "").trim();
-  if (!/^[A-Za-z0-9_\-]{20,200}$/.test(k)) throw new Aviso("Esa no parece una clave de API de Google (debe ser un código largo, sin espacios).");
+  if (!/^[A-Za-z0-9_.\-]{20,300}$/.test(k)) throw new Aviso("Esa no parece una clave de API de Google (debe ser un código largo, sin espacios).");
   await probarClave(k);
   await asegurarTablas();
   await consultar(
