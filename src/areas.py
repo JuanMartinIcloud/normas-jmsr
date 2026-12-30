@@ -50,6 +50,9 @@ PUNTAJE_SEGUNDA = 5     # desde este puntaje (en alguna area) el documento pasa 
 if os.getenv("AREAS_MODELOS", "").strip():
     MODELOS_MES = MODELOS_HISTORIA = MODELOS_PEDIDOS = MODELOS_SEGUNDA = [m.strip() for m in os.environ["AREAS_MODELOS"].split(",") if m.strip()]
 MODELOS = MODELOS_MES   # los que se usan en este momento (cambia segun el trabajo)
+# Pedido privado («Revisar este mes» de un usuario con su propia clave de Gemini): id del usuario, o None.
+# Con un usuario, todo se lee y se guarda en area_cobertura_priv y area_revision_priv (solo para el).
+PRIV = None
 
 
 class Reloj:
@@ -115,10 +118,15 @@ def guardar_analisis(filas):
         return
     cols = ["tipo", "ref_id", "area_id", "fecha", "calificacion", "puntaje", "impacto", "resumen", "cambios",
             "comentario", "lectura", "modelo"]
+    tabla, conflicto = "area_revision", "tipo, ref_id, area_id"
+    if PRIV:
+        cols = ["usuario_id"] + cols
+        filas = [{**f, "usuario_id": PRIV} for f in filas]
+        tabla, conflicto = "area_revision_priv", "usuario_id, tipo, ref_id, area_id"
     c = db.conectar()
     with c.cursor() as cur:
-        execute_values(cur, f"""INSERT INTO area_revision ({', '.join(cols)}) VALUES %s
-            ON CONFLICT (tipo, ref_id, area_id) DO UPDATE SET
+        execute_values(cur, f"""INSERT INTO {tabla} ({', '.join(cols)}) VALUES %s
+            ON CONFLICT ({conflicto}) DO UPDATE SET
               fecha = EXCLUDED.fecha, calificacion = EXCLUDED.calificacion, puntaje = EXCLUDED.puntaje,
               impacto = EXCLUDED.impacto, resumen = EXCLUDED.resumen, cambios = EXCLUDED.cambios,
               comentario = EXCLUDED.comentario, lectura = EXCLUDED.lectura, modelo = EXCLUDED.modelo,
@@ -134,6 +142,15 @@ def cubrir(tipo, filas):
     if not filas:
         return
     c = db.conectar()
+    if PRIV:
+        with c.cursor() as cur:
+            execute_values(cur, """INSERT INTO area_cobertura_priv (usuario_id, tipo, ref_id, fecha, areas) VALUES %s
+                ON CONFLICT (usuario_id, tipo, ref_id) DO UPDATE SET fecha = EXCLUDED.fecha,
+                  areas = (SELECT array_agg(DISTINCT x ORDER BY x) FROM unnest(area_cobertura_priv.areas || EXCLUDED.areas) x)""",
+                           [(PRIV,) + f for f in filas], template="(%s, %s, %s, %s, %s::int[])")
+        c.commit()
+        c.close()
+        return
     with c.cursor() as cur:
         execute_values(cur, """INSERT INTO area_cobertura (tipo, ref_id, fecha, areas) VALUES %s
             ON CONFLICT (tipo, ref_id) DO UPDATE SET fecha = EXCLUDED.fecha,
@@ -166,9 +183,21 @@ def textos(tipo, claves):
 # --------------------------------------------------------------------------- documentos pendientes
 
 # Para cada documento del rango: las areas (de las pedidas) para las que todavia no se reviso
-_FALTAN = """array(SELECT a FROM unnest(%(areas)s::int[]) a
+_FALTAN_COMUN = """array(SELECT a FROM unnest(%(areas)s::int[]) a
                    WHERE NOT a = ANY(coalesce((SELECT c.areas FROM area_cobertura c
                                               WHERE c.tipo = '{t}' AND c.ref_id = {x}.id), '{{}}')))"""
+_FALTAN_PRIV = """array(SELECT a FROM unnest(%(areas)s::int[]) a
+                   WHERE NOT a = ANY(coalesce((SELECT c.areas FROM area_cobertura_priv c
+                                              WHERE c.usuario_id = %(priv)s AND c.tipo = '{t}' AND c.ref_id = {x}.id), '{{}}')))"""
+
+
+class _Faltan:
+    """Segun sea un pedido privado o no, mira la cobertura del usuario o la de todos."""
+    def format(self, **kw):
+        return (_FALTAN_PRIV if PRIV else _FALTAN_COMUN).format(**kw)
+
+
+_FALTAN = _Faltan()
 
 
 def normas_pendientes(desde, hasta, area_ids):
@@ -176,7 +205,7 @@ def normas_pendientes(desde, hasta, area_ids):
         SELECT n.id, n.fecha, n.tipo, n.numero, n.entidad, n.sumilla, n.hash_unico, n.url_detalle,
                {_FALTAN.format(t='N', x='n')} AS faltan
         FROM normas n WHERE n.fecha BETWEEN %(d)s AND %(h)s
-        ORDER BY n.fecha DESC, n.id DESC""", {"d": desde, "h": hasta, "areas": list(area_ids)})
+        ORDER BY n.fecha DESC, n.id DESC""", {"d": desde, "h": hasta, "areas": list(area_ids), "priv": PRIV})
     return [f for f in filas if f[8]]
 
 
@@ -194,7 +223,7 @@ def proyectos_pendientes(desde, hasta, area_ids):
         FROM proyectos_ley p
         WHERE p.fecha_presentacion BETWEEN %(d)s AND %(h)s OR p.ley_fecha BETWEEN %(d)s AND %(h)s
         ORDER BY p.fecha_presentacion DESC NULLS LAST, p.id DESC""",
-        {"d": desde, "h": hasta, "areas": list(area_ids)})
+        {"d": desde, "h": hasta, "areas": list(area_ids), "priv": PRIV})
     return [f for f in filas if f[11]]
 
 
@@ -646,7 +675,8 @@ def procesar_pedidos(reloj):
     """Area y mes pedidos desde la web («Revisar este mes»), en orden de llegada, con su avance."""
     global MODELOS
     MODELOS = MODELOS_PEDIDOS
-    pedidos = consultar("""SELECT id, area_id, mes FROM area_pedidos WHERE estado <> 'hecho' ORDER BY creado_en""")
+    pedidos = consultar("""SELECT id, area_id, mes FROM area_pedidos WHERE estado <> 'hecho' AND usuario_id IS NULL
+                           ORDER BY creado_en""")
     print(f"Pedidos pendientes: {len(pedidos)}")
     for pid, area_id, mes in pedidos:
         if not reloj.queda():
@@ -666,6 +696,63 @@ def procesar_pedidos(reloj):
         else:
             return False
     return True
+
+
+def clave_privada(pedido_id):
+    """Clave de Gemini del dueño del pedido. La guarda cifrada la web (la llave de cifrado solo esta en Vercel):
+    se le pide a la web con la clave de tareas del sistema. Nunca se imprime (el registro de la tarea es publico)."""
+    import requests
+    import secrets
+    consultar("INSERT INTO configuracion (clave, valor) VALUES ('clave_tareas', %s) ON CONFLICT DO NOTHING",
+              (secrets.token_hex(24),))
+    (clave_tareas,) = consultar("SELECT valor FROM configuracion WHERE clave = 'clave_tareas'")[0]
+    sitio = os.getenv("SITIO_WEB", "https://normas-jmsr.vercel.app").rstrip("/")
+    r = requests.post(f"{sitio}/api/tareas/clave-ia", json={"pedido": pedido_id},
+                      headers={"x-clave-tareas": clave_tareas, "User-Agent": "Mozilla/5.0 (tarea normas-jmsr)"}, timeout=60)
+    if r.status_code != 200:
+        raise SystemExit(f"::error::La web no entrego la clave de IA del pedido {pedido_id} (HTTP {r.status_code})")
+    clave = (r.json() or {}).get("clave") or ""
+    if os.getenv("GITHUB_ACTIONS"):
+        print(f"::add-mask::{clave}")
+    return clave
+
+
+def procesar_privado(pedido_id, reloj):
+    """«Revisar este mes» de un usuario con su propia clave de Gemini: se procesa al momento con SU clave (Flash
+    primero) y el resultado queda solo para el (area_cobertura_priv, area_revision_priv)."""
+    global PRIV, MODELOS
+    filas = consultar("SELECT id, area_id, mes, usuario_id, estado FROM area_pedidos WHERE id = %s", (int(pedido_id),))
+    if not filas or not filas[0][3]:
+        print(f"Pedido {pedido_id}: no existe o no es privado.")
+        return True
+    pid, area_id, mes, usuario_id, estado = filas[0]
+    if estado == "hecho":
+        print(f"Pedido {pid}: ya estaba listo.")
+        return True
+    clave = clave_privada(pid)
+    if not clave:
+        consultar("UPDATE area_pedidos SET estado = 'hecho', hecho_en = now() WHERE id = %s", (pid,))
+        print(f"Pedido {pid}: el usuario ya no tiene clave propia; se cierra.")
+        return True
+    os.environ["GEMINI_API_KEY"] = clave
+    gemini.ORIGEN = "areas.py privado (clave propia)"
+    PRIV = usuario_id
+    MODELOS = gemini.modelos()   # con clave de pago: los Flash primero
+    ini = date.fromisoformat(f"{mes}-01")
+    fin = min(fin_de_mes(ini), hoy_lima())
+    n = len(normas_pendientes(ini, fin, [area_id])) + len(proyectos_pendientes(ini, fin, [area_id]))
+    consultar("""UPDATE area_pedidos SET estado = 'en_curso', empezado_en = coalesce(empezado_en, now()),
+                        total = coalesce(hechos, 0) + %s WHERE id = %s""", (n, pid))
+    hechos_antes = consultar("SELECT hechos FROM area_pedidos WHERE id = %s", (pid,))[0][0]
+
+    def avance(k):
+        consultar("UPDATE area_pedidos SET hechos = %s WHERE id = %s", (hechos_antes + k, pid))
+    print(f"Pedido privado {pid} ({mes}): {n} documentos por revisar con la clave propia del usuario")
+    if procesar_rango(ini, fin, [area_id], reloj, avance):
+        consultar("UPDATE area_pedidos SET estado = 'hecho', hechos = total, hecho_en = now() WHERE id = %s", (pid,))
+        print(f"Pedido privado {pid} ({mes}) listo.")
+        return True
+    return False
 
 
 def procesar_historico(reloj):
@@ -690,7 +777,7 @@ def procesar_historico(reloj):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("modo", choices=["diario", "pedidos", "historico", "rango", "ver", "rehacer", "segunda"])
+    ap.add_argument("modo", choices=["diario", "pedidos", "historico", "rango", "ver", "rehacer", "segunda", "privado"])
     ap.add_argument("fechas", nargs="*")
     ap.add_argument("--max-minutos", type=float, default=300)
     a = ap.parse_args()
@@ -698,6 +785,10 @@ def main():
         ver(date.fromisoformat(a.fechas[0]), date.fromisoformat(a.fechas[1]))
         return
     reloj = Reloj(a.max_minutos)
+    if a.modo == "privado":   # python src/areas.py privado <id del pedido>
+        db.conectar().close()
+        procesar_privado(a.fechas[0], reloj)
+        return
     gemini.verificar_clave()
     db.conectar().close()   # aplica las etapas pendientes del esquema
     cargar_areas_base()

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       modo:
-        description: "diario | pedidos | historico | rango"
+        description: "diario | pedidos | historico | rango | privado (fechas = id del pedido)"
         default: "diario"
       fechas:
         description: "Para 'rango': desde hasta (AAAA-MM-DD AAAA-MM-DD)"
@@ -21,7 +21,7 @@ on:
 
 # Un pedido de la web no espera a que termine la ejecucion de la noche: van en grupos distintos
 concurrency:
-  group: areas-${{ inputs.modo || 'diario' }}
+  group: areas-${{ inputs.modo || 'diario' }}${{ inputs.modo == 'privado' && format('-{0}', inputs.fechas) || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -49,6 +49,7 @@ jobs:
           MODO="${{ github.event.inputs.modo || 'diario' }}"
           MAX=300
           [ "$MODO" = "pedidos" ] && MAX=120
+          [ "$MODO" = "privado" ] && MAX=120
           [[ "$MINUTOS" =~ ^[0-9]+$ ]] && MAX=$MINUTOS
           bash src/reintentar.sh python src/areas.py $MODO ${{ github.event.inputs.fechas }} --max-minutos $MAX > salida.log 2>&1; codigo=$?
           cat salida.log

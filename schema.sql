@@ -417,3 +417,38 @@ CREATE INDEX IF NOT EXISTS idx_normas_numero_clave ON normas
 TRUNCATE derogaciones;
 TRUNCATE derogacion_revision;
 ALTER TABLE derogacion_revision ADD COLUMN IF NOT EXISTS version SMALLINT NOT NULL DEFAULT 2;
+
+-- ---------------------------------------------------------------------------
+-- Etapa 22: «Revisar este mes» con la IA propia de un usuario (su clave de Gemini). Lo que se revisa con su
+-- clave queda solo para el: area_cobertura_priv y area_revision_priv (como las compartidas, con usuario_id).
+-- ---------------------------------------------------------------------------
+ALTER TABLE area_pedidos ADD COLUMN IF NOT EXISTS usuario_id INTEGER;   -- NULL = pedido normal (para todos)
+DROP INDEX IF EXISTS idx_area_pedidos_abiertos;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_area_pedidos_abiertos_u ON area_pedidos (area_id, mes, (coalesce(usuario_id, 0)))
+    WHERE estado <> 'hecho';
+CREATE TABLE IF NOT EXISTS area_cobertura_priv (
+    usuario_id INTEGER   NOT NULL,
+    tipo       CHAR(1)   NOT NULL,
+    ref_id     BIGINT    NOT NULL,
+    fecha      DATE      NOT NULL,
+    areas      INTEGER[] NOT NULL DEFAULT '{}',
+    PRIMARY KEY (usuario_id, tipo, ref_id)
+);
+CREATE TABLE IF NOT EXISTS area_revision_priv (
+    usuario_id   INTEGER  NOT NULL,
+    tipo         CHAR(1)  NOT NULL,
+    ref_id       BIGINT   NOT NULL,
+    area_id      INTEGER  NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+    fecha        DATE     NOT NULL,
+    calificacion TEXT     NOT NULL,
+    puntaje      SMALLINT NOT NULL,
+    impacto      TEXT     NOT NULL,
+    resumen      TEXT,
+    cambios      TEXT,
+    comentario   TEXT,
+    lectura      TEXT,
+    modelo       TEXT,
+    creado_en    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (usuario_id, tipo, ref_id, area_id)
+);
+CREATE INDEX IF NOT EXISTS idx_area_rev_priv ON area_revision_priv (usuario_id, area_id, fecha);
