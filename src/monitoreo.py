@@ -179,9 +179,12 @@ ANALISIS_ESQUEMA = {
         "resumen": {"type": "STRING"}, "cambios": {"type": "STRING"}, "comentario": {"type": "STRING"},
         "sector": {"type": "STRING"}, "calificacion": {"type": "STRING"}, "puntaje": {"type": "INTEGER"},
         "acto_individual": {"type": "BOOLEAN"},
-        "comites": {"type": "ARRAY", "items": {"type": "STRING"}},
+        # Comites: de 1 a 3, solo con los nombres exactos de la lista (antes la IA podia dejarlos vacios o
+        # escribir un nombre que no esta en la lista, y el analisis quedaba incompleto noche tras noche)
+        "comites": {"type": "ARRAY", "items": {"type": "STRING", "enum": COMITES}, "minItems": 1, "maxItems": 3},
         "acciones": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
-            "comite": {"type": "STRING"}, "accion": {"type": "STRING"}}, "required": ["comite", "accion"]}},
+            "comite": {"type": "STRING", "enum": COMITES}, "accion": {"type": "STRING"}},
+            "required": ["comite", "accion"]}},
         "accion_directorio": {"type": "STRING"},
     },
     "required": ["resumen", "cambios", "comentario", "sector", "calificacion", "puntaje", "comites",
