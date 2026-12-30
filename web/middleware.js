@@ -8,7 +8,8 @@ import { NextResponse } from "next/server";
 // Excepciones: la pagina de ingreso, el ingreso mismo y la tarea automatica de busquedas guardadas
 // (esa usa su propia clave secreta, ver app/api/busquedas/ejecutar).
 
-const TAREA = "/api/busquedas/ejecutar";
+// Tareas automaticas con su propia clave secreta (ver app/api/busquedas/ejecutar y app/api/tareas/clave-ia)
+const TAREAS = ["/api/busquedas/ejecutar", "/api/tareas/clave-ia"];
 const LIBRES = ["/ingresar", "/api/sesion", "/robots.txt"];
 const ROBOTS =
   /bot\b|bot\/|crawl|spider|slurp|scrapy|facebookexternalhit|embedly|preview|python-requests|python-urllib|aiohttp|curl\/|wget|go-http-client|java\/|okhttp|libwww|httpclient|headlesschrome|phantomjs/i;
@@ -21,7 +22,7 @@ function conCabeceras(r) {
 
 export function middleware(request) {
   const { pathname, search } = request.nextUrl;
-  if (pathname === TAREA) return conCabeceras(NextResponse.next());
+  if (TAREAS.includes(pathname)) return conCabeceras(NextResponse.next());
 
   const agente = request.headers.get("user-agent") || "";
   if (!agente || ROBOTS.test(agente)) {

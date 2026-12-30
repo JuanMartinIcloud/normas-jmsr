@@ -31,9 +31,27 @@ export async function areaPorId(id) {
 }
 
 // Cobertura de un area en un mes: documentos del mes y cuantos ya se revisaron para esa area
-export async function coberturaArea(areaId, mes) {
+// priv: id del usuario si tiene IA propia (su cobertura es la suya, revisada con su clave)
+export async function coberturaArea(areaId, mes, priv = null) {
   const desde = `${mes}-01`;
   const hasta = finDeMes(mes);
+  if (priv) {
+    const [f] = await consultar(
+      `SELECT
+         (SELECT count(*) FROM normas n WHERE n.fecha BETWEEN $2 AND $3)::int AS normas,
+         (SELECT count(*) FROM normas n JOIN area_cobertura_priv c ON c.usuario_id = $4 AND c.tipo = 'N' AND c.ref_id = n.id
+            WHERE n.fecha BETWEEN $2 AND $3 AND $1 = ANY(c.areas))::int AS normas_revisadas,
+         (SELECT count(*) FROM proyectos_ley p
+            WHERE p.fecha_presentacion BETWEEN $2 AND $3 OR p.ley_fecha BETWEEN $2 AND $3)::int AS proyectos,
+         (SELECT count(*) FROM proyectos_ley p JOIN area_cobertura_priv c ON c.usuario_id = $4 AND c.tipo = 'P' AND c.ref_id = p.id
+            WHERE (p.fecha_presentacion BETWEEN $2 AND $3 OR p.ley_fecha BETWEEN $2 AND $3)
+              AND $1 = ANY(c.areas))::int AS proyectos_revisados`,
+      [Number(areaId), desde, hasta, Number(priv)]
+    );
+    const total = f.normas + f.proyectos;
+    const revisados = f.normas_revisadas + f.proyectos_revisados;
+    return { ...f, total, revisados, faltan: total - revisados };
+  }
   const [f] = await consultar(
     `SELECT
        (SELECT count(*) FROM normas n WHERE n.fecha BETWEEN $2 AND $3)::int AS normas,
@@ -79,9 +97,21 @@ export function leerFiltrosArea(sp = {}) {
 }
 
 // Documentos que afectan al area en el mes, del mayor al menor puntaje
-export async function reporteArea(areaId, f) {
+// Revisiones que ve un usuario: si tiene IA propia, las suyas (privadas) reemplazan a las comunes en los
+// documentos que el reviso con su clave; si no, solo las comunes. $4 = id del usuario o 0.
+const REVISIONES = `(
+  SELECT tipo, ref_id, area_id, fecha, calificacion, puntaje, impacto, resumen, cambios, comentario, lectura
+  FROM area_revision_priv WHERE usuario_id = $4
+  UNION ALL
+  SELECT r.tipo, r.ref_id, r.area_id, r.fecha, r.calificacion, r.puntaje, r.impacto, r.resumen, r.cambios, r.comentario, r.lectura
+  FROM area_revision r
+  WHERE NOT EXISTS (SELECT 1 FROM area_cobertura_priv c
+                    WHERE c.usuario_id = $4 AND c.tipo = r.tipo AND c.ref_id = r.ref_id AND r.area_id = ANY(c.areas))
+)`;
+
+export async function reporteArea(areaId, f, priv = null) {
   const cond = [];
-  const params = [Number(areaId), `${f.mes}-01`, finDeMes(f.mes)];
+  const params = [Number(areaId), `${f.mes}-01`, finDeMes(f.mes), Number(priv) || 0];
   const p = (x) => {
     params.push(x);
     return `$${params.length}`;
@@ -95,7 +125,7 @@ export async function reporteArea(areaId, f) {
             n.tipo AS n_tipo, n.numero AS n_numero, n.entidad, n.sumilla, n.url_detalle,
             pl.numero AS p_numero, pl.camara, pl.titulo, pl.estado, pl.url AS p_url,
             pl.ley_numero, pl.ley_tipo
-     FROM area_revision r
+     FROM ${priv ? REVISIONES : "area_revision"} r
      LEFT JOIN normas n ON r.tipo = 'N' AND n.id = r.ref_id
      LEFT JOIN proyectos_ley pl ON r.tipo = 'P' AND pl.id = r.ref_id
      WHERE r.area_id = $1 AND r.fecha BETWEEN $2 AND $3 ${cond.length ? "AND " + cond.join(" AND ") : ""}
@@ -106,7 +136,7 @@ export async function reporteArea(areaId, f) {
 }
 
 // Cifras del reporte (sin filtros): por calificacion y por impacto
-export async function cifrasArea(areaId, mes) {
+export async function cifrasArea(areaId, mes, priv = null) {
   const [c] = await consultar(
     `SELECT count(*)::int AS total,
             count(*) FILTER (WHERE calificacion = 'Favorable')::int AS favorables,
@@ -115,36 +145,37 @@ export async function cifrasArea(areaId, mes) {
             count(*) FILTER (WHERE impacto = 'Alto')::int AS altos,
             count(*) FILTER (WHERE tipo = 'N')::int AS normas,
             count(*) FILTER (WHERE tipo = 'P')::int AS proyectos
-     FROM area_revision WHERE area_id = $1 AND fecha BETWEEN $2 AND $3`,
-    [Number(areaId), `${mes}-01`, finDeMes(mes)]
+     FROM ${priv ? REVISIONES : "area_revision"} x WHERE area_id = $1 AND fecha BETWEEN $2 AND $3`,
+    [Number(areaId), `${mes}-01`, finDeMes(mes), Number(priv) || 0]
   );
   return c;
 }
 
 // Pedido abierto (pendiente o en curso) de un area y un mes, o null
-export async function pedidoAbierto(areaId, mes) {
+export async function pedidoAbierto(areaId, mes, priv = null) {
   const [p] = await consultar(
     `SELECT id, estado, total, hechos, estimado_min, creado_en, empezado_en FROM area_pedidos
-     WHERE area_id = $1 AND mes = $2 AND estado <> 'hecho' ORDER BY id DESC LIMIT 1`,
-    [Number(areaId), mes]
+     WHERE area_id = $1 AND mes = $2 AND estado <> 'hecho' AND coalesce(usuario_id, 0) = $3 ORDER BY id DESC LIMIT 1`,
+    [Number(areaId), mes, Number(priv) || 0]
   );
   return p || null;
 }
 
-export async function crearPedido(areaId, mes, quien) {
+// priv: id del usuario si tiene IA propia: el pedido es suyo, se procesa con su clave y el resultado es solo para el
+export async function crearPedido(areaId, mes, quien, priv = null) {
   if (!MES.test(mes)) throw new Aviso("Mes inválido.");
   if (mes > hoyLima().slice(0, 7) || mes < "2015-01") throw new Aviso("Ese mes no está disponible.");
   const area = await areaPorId(areaId);
   if (!area) throw new Aviso("Esa área no existe.");
-  const abierto = await pedidoAbierto(area.id, mes);
+  const abierto = await pedidoAbierto(area.id, mes, priv);
   if (abierto) return abierto;
-  const cob = await coberturaArea(area.id, mes);
+  const cob = await coberturaArea(area.id, mes, priv);
   const estimado = await estimarMinutos(area.id, cob.faltan);
   const [p] = await consultar(
-    `INSERT INTO area_pedidos (area_id, mes, total, estimado_min, creado_por) VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (area_id, mes) WHERE estado <> 'hecho' DO UPDATE SET estimado_min = EXCLUDED.estimado_min
+    `INSERT INTO area_pedidos (area_id, mes, total, estimado_min, creado_por, usuario_id) VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (area_id, mes, (coalesce(usuario_id, 0))) WHERE estado <> 'hecho' DO UPDATE SET estimado_min = EXCLUDED.estimado_min
      RETURNING id, estado, total, hechos, estimado_min, creado_en, empezado_en`,
-    [area.id, mes, cob.faltan, estimado, quien]
+    [area.id, mes, cob.faltan, estimado, quien, priv ? Number(priv) : null]
   );
   return p;
 }
@@ -169,14 +200,18 @@ export async function avancePedido(id) {
 }
 
 // Lanza la tarea de areas al momento (si esta configurada la clave GITHUB_TAREAS en Vercel)
-export async function lanzarTarea() {
+// pedidoPrivado: id del pedido de un usuario con IA propia (se lanza solo ese pedido, con su clave)
+export async function lanzarTarea(pedidoPrivado = null) {
   const clave = (process.env.GITHUB_TAREAS || "").trim();
   if (!clave) return false;
   try {
     const r = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/areas.yml/dispatches`, {
       method: "POST",
       headers: { Authorization: `Bearer ${clave}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-      body: JSON.stringify({ ref: "main", inputs: { modo: "pedidos" } }),
+      body: JSON.stringify({
+        ref: "main",
+        inputs: pedidoPrivado ? { modo: "privado", fechas: String(pedidoPrivado) } : { modo: "pedidos" },
+      }),
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
     });

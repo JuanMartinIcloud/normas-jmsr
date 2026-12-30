@@ -1,22 +1,30 @@
 import { coberturaArea, cifrasArea, reporteArea, estimarMinutos, pedidoAbierto } from "../../../lib/areas";
 import { nombreMes, hoyLima } from "../../../lib/monitoreo";
 import BotonRevisarMes from "./BotonRevisarMes";
+import { usuarioActual } from "../../../lib/auth";
+import { estadoIA } from "../../../lib/privado";
 
 const COLOR = { Favorable: "favorable", Desfavorable: "desfavorable", "Para seguimiento": "seguimiento" };
 const CAMARA = { D: "Cámara de Diputados", S: "Senado", C: "Congreso" };
 
 // Reporte de un area en un mes (lo usan la pagina de un area y la de varias areas)
 export default async function ReporteArea({ area, f, conFiltros = true }) {
+  // Con IA propia, el usuario ve lo que reviso con su clave (privado) y pide revisiones con ella
+  const u = await usuarioActual();
+  const priv = u && (await estadoIA(u.id).catch(() => null)) ? u.id : null;
   const [cob, cifras, filas, pedido] = await Promise.all([
-    coberturaArea(area.id, f.mes),
-    cifrasArea(area.id, f.mes),
-    reporteArea(area.id, f),
-    pedidoAbierto(area.id, f.mes),
+    coberturaArea(area.id, f.mes, priv),
+    cifrasArea(area.id, f.mes, priv),
+    reporteArea(area.id, f, priv),
+    pedidoAbierto(area.id, f.mes, priv),
   ]);
   const estimado = cob.faltan ? await estimarMinutos(area.id, cob.faltan) : 0;
   const actual = f.mes === hoyLima().slice(0, 7);
   return (
     <section className="reporte-area">
+      {priv && (
+        <p className="ia-aviso">Con tu IA: lo que revisas con tu clave de Gemini solo lo ves tú.</p>
+      )}
       {cob.faltan > 0 && (
         <div className="ia-pendiente">
           {actual && !pedido ? (
