@@ -98,7 +98,7 @@ export function leerFiltrosArea(sp = {}) {
 
 // Documentos que afectan al area en el mes, del mayor al menor puntaje
 // Revisiones que ve un usuario: si tiene IA propia, las suyas (privadas) reemplazan a las comunes en los
-// documentos que el reviso con su clave; si no, solo las comunes. $4 = id del usuario o 0.
+// documentos que el reviso con su clave; si no, solo las comunes. $4 = id del usuario.
 const REVISIONES = `(
   SELECT tipo, ref_id, area_id, fecha, calificacion, puntaje, impacto, resumen, cambios, comentario, lectura
   FROM area_revision_priv WHERE usuario_id = $4
@@ -111,7 +111,9 @@ const REVISIONES = `(
 
 export async function reporteArea(areaId, f, priv = null) {
   const cond = [];
-  const params = [Number(areaId), `${f.mes}-01`, finDeMes(f.mes), Number(priv) || 0];
+  // $4 (el usuario) solo va si tiene IA propia: un parametro que la consulta no usa la hace fallar
+  const params = [Number(areaId), `${f.mes}-01`, finDeMes(f.mes)];
+  if (priv) params.push(Number(priv));
   const p = (x) => {
     params.push(x);
     return `$${params.length}`;
@@ -146,7 +148,7 @@ export async function cifrasArea(areaId, mes, priv = null) {
             count(*) FILTER (WHERE tipo = 'N')::int AS normas,
             count(*) FILTER (WHERE tipo = 'P')::int AS proyectos
      FROM ${priv ? REVISIONES : "area_revision"} x WHERE area_id = $1 AND fecha BETWEEN $2 AND $3`,
-    [Number(areaId), `${mes}-01`, finDeMes(mes), Number(priv) || 0]
+    priv ? [Number(areaId), `${mes}-01`, finDeMes(mes), Number(priv)] : [Number(areaId), `${mes}-01`, finDeMes(mes)]
   );
   return c;
 }
