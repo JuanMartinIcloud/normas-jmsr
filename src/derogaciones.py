@@ -1,4 +1,4 @@
-"""Normas derogadas: que norma deroga a cual, si es total o parcial, que articulos y por que.
+"""Normas derogadas y modificadas: que norma deroga o modifica a cual, si es total o parcial, que articulos y por que.
 
 Como funciona (de la norma mas reciente a la mas antigua, hasta 2015):
 1. Se buscan, en el texto completo de cada norma (o en su sumilla si no tiene texto), frases como «Derógase»,
@@ -28,9 +28,9 @@ import bases
 import db
 import gemini
 
-# Frases que indican una derogacion (para la base de datos, sin distinguir mayusculas)
-PATRON_SQL = r"der[oóÓ]g|abrog|sin\s+efecto"
-PATRON = re.compile(r"der[oó]g|abrog|sin\s+efecto", re.I)
+# Frases que indican una derogacion o una modificacion (para la base de datos, sin distinguir mayusculas)
+PATRON_SQL = r"der[oóÓ]g|abrog|sin\s+efecto|modif[ií]c|sustit[uú]y|incorp[oó]r"
+PATRON = re.compile(r"der[oó]g|abrog|sin\s+efecto|modif[ií]c|sustit[uú]y|incorp[oó]r", re.I)
 LOTE_LECTURA = 300      # normas que se leen de la base por vuelta
 LOTE_IA = 10            # normas por consulta a la IA
 MAX_EXTRACTO = 3000     # caracteres de pasajes por norma que se envian a la IA
@@ -147,8 +147,10 @@ def clasificar(filas, hoy):
 # --------------------------------------------------------------------------- IA
 
 INSTR = """Eres un abogado peruano experto en normas legales. Recibes varias normas publicadas en El Peruano, cada una
-con su sumilla y pasajes de su texto donde aparecen palabras como «deróguese», «abróguese» o «déjese sin efecto».
-Para CADA norma, indica que normas ANTERIORES deroga, abroga o deja sin efecto, total o parcialmente.
+con su sumilla y pasajes de su texto donde aparecen palabras como «deróguese», «abróguese», «déjese sin efecto»,
+«modifíquese», «sustitúyase» o «incorpórese».
+Para CADA norma, indica que normas ANTERIORES deroga, abroga o deja sin efecto (total o parcialmente) y cuales
+MODIFICA (cambia, sustituye o le agrega articulos, numerales, literales, disposiciones o anexos).
 
 Reglas:
 - Solo normas identificadas por su tipo y numero (ej. Decreto Supremo N° 012-2019-EM) o por su nombre propio
@@ -156,17 +158,23 @@ Reglas:
   que se opongan a la presente».
 - Cuenta tambien cuando se deja sin efecto una resolucion (o parte de ella), aunque sea administrativa, si la
   nombra con tipo y numero. NO cuentes cuando solo se da por concluida una designacion o encargatura sin dejar
-  sin efecto la resolucion, ni cuando la norma solo se MODIFICA, se sustituye el texto de un articulo, se
-  incorpora algo, o se la cita como antecedente o base legal (Visto, Considerando).
-- alcance: "total" si deja sin efecto toda la norma; "parcial" si solo algunos articulos, numerales, literales,
-  disposiciones o anexos. En ese caso, en "articulos" indica cuales (ej. "Artículos 5 y 7; Anexo II").
-- accion: "deroga", "abroga" o "deja sin efecto" (la palabra que usa la norma).
-- reemplazo: que la reemplaza segun el texto (ej. "el nuevo Reglamento aprobado por el artículo 1 de esta norma");
-  vacio si no lo dice.
+  sin efecto la resolucion, ni cuando se la cita como antecedente o base legal (Visto, Considerando).
+- MODIFICACIONES: cuenta cuando la norma cambia el TEXTO de otra norma identificada (modifica, sustituye o
+  incorpora articulos, numerales, literales, disposiciones o anexos). NO cuentes las modificaciones del presupuesto
+  («modificación presupuestaria», «modifícase el Presupuesto Institucional»), ni de cuadros de personal, ni de
+  contratos, ni cuando solo se menciona que una norma fue modificada antes («modificado por...»).
+- efecto: "deroga" (deroga, abroga o deja sin efecto) o "modifica".
+- alcance: si deroga: "total" si deja sin efecto toda la norma; "parcial" si solo algunos articulos, numerales,
+  literales, disposiciones o anexos. Si modifica: "parcial".
+- articulos: que articulos, numerales, disposiciones o anexos deroga o modifica (ej. "Artículos 5 y 7; Anexo II").
+  Vacio si deroga toda la norma.
+- accion: la palabra que usa la norma: "deroga", "abroga", "deja sin efecto", "modifica", "sustituye" o "incorpora".
+- reemplazo: si deroga, que la reemplaza segun el texto (ej. "el nuevo Reglamento aprobado por el artículo 1 de esta
+  norma"); si modifica, en pocas palabras QUE cambio (ej. "se amplía el plazo de 30 a 60 días"). Vacio si no se sabe.
 - motivo: una frase breve y clara de por que (ej. "se aprueba un nuevo reglamento que sustituye al anterior").
-- cita: copia LITERAL la frase que deroga (maximo 300 caracteres).
-- fecha: la fecha de la norma derogada solo si el texto la menciona (AAAA-MM-DD); si no, vacio.
-- Si la norma no deroga ninguna norma identificada, su lista va vacia. No inventes nada que no este en el texto.
+- cita: copia LITERAL la frase que deroga o modifica (maximo 300 caracteres).
+- fecha: la fecha de la norma derogada o modificada solo si el texto la menciona (AAAA-MM-DD); si no, vacio.
+- Si la norma no deroga ni modifica ninguna norma identificada, su lista va vacia. No inventes nada que no este en el texto.
 Responde con TODAS las normas recibidas, usando su id."""
 
 ESQUEMA = {
@@ -175,10 +183,11 @@ ESQUEMA = {
         "id": {"type": "STRING"},
         "derogaciones": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
             "tipo": {"type": "STRING"}, "numero": {"type": "STRING"}, "nombre": {"type": "STRING"},
-            "fecha": {"type": "STRING"}, "alcance": {"type": "STRING", "enum": ["total", "parcial"]},
+            "fecha": {"type": "STRING"}, "efecto": {"type": "STRING", "enum": ["deroga", "modifica"]},
+            "alcance": {"type": "STRING", "enum": ["total", "parcial"]},
             "articulos": {"type": "STRING"}, "accion": {"type": "STRING"}, "reemplazo": {"type": "STRING"},
             "motivo": {"type": "STRING"}, "cita": {"type": "STRING"}},
-            "required": ["tipo", "numero", "alcance", "accion", "motivo", "cita"]}}},
+            "required": ["tipo", "numero", "efecto", "alcance", "accion", "motivo", "cita"]}}},
         "required": ["id", "derogaciones"]}}},
     "required": ["normas"],
 }
@@ -257,10 +266,14 @@ def guardar(conn, candidatas, respuestas, modelo, sin):
                 if not limpio(d.get("numero")) and not limpio(d.get("nombre")):
                     continue
                 d["numero"] = re.sub(r"^\s*(N[°ºo]\.?|Nro\.?|N[uú]mero)\s*", "", limpio(d.get("numero")) or "", flags=re.I)
-                alcance = "parcial" if str(d.get("alcance", "")).lower().startswith("parc") else "total"
+                # alcance: total | parcial (derogaciones) | modificacion
+                if str(d.get("efecto", "")).lower().startswith("modif") or re.match(r"(modif|sustit|incorp)", str(d.get("accion", "")).lower()):
+                    alcance = "modificacion"
+                else:
+                    alcance = "parcial" if str(d.get("alcance", "")).lower().startswith("parc") else "total"
                 cita_nombre = limpio(d.get("nombre")) or " ".join(x for x in [limpio(d.get("tipo")), "N°", limpio(d.get("numero"))] if x)
                 filas_derog.append((f[0], f[1], buscar_norma(cur, d, f[1], f[0]), limpio(d.get("tipo")), limpio(d.get("numero")),
-                                    cita_nombre[:300], alcance, ((limpio(d.get("articulos")) or "")[:500] or None) if alcance == "parcial" else None,
+                                    cita_nombre[:300], alcance, ((limpio(d.get("articulos")) or "")[:500] or None) if alcance != "total" else None,
                                     (limpio(d.get("accion")) or "deroga")[:40], (limpio(d.get("reemplazo")) or None),
                                     (limpio(d.get("motivo")) or None), (limpio(d.get("cita")) or "")[:600], modelo))
         revisadas += [(f[0], f[1], False, lectura) for f, lectura in sin]
@@ -300,7 +313,7 @@ def reenlazar(conn, limite=2000):
 def procesar(conn, max_consultas, minutos, desde=None, hasta=None, mostrar=False):
     fin = time.time() + minutos * 60
     hoy = date.today()
-    consultas = revisadas = candidatas_total = derog = enlazadas = 0
+    consultas = revisadas = candidatas_total = derog = modif = enlazadas = 0
     saltar = set()   # normas que la IA no respondio en esta ejecucion (para no repetirlas en bucle)
     motivo_fin = "no quedan normas por revisar en el rango"
     while True:
@@ -337,7 +350,8 @@ def procesar(conn, max_consultas, minutos, desde=None, hasta=None, mostrar=False
                     saltar.add(f[0])
             revisadas += n
             candidatas_total += len(grupo)
-            derog += len(filas_d)
+            derog += sum(1 for x in filas_d if x[6] != "modificacion")
+            modif += sum(1 for x in filas_d if x[6] == "modificacion")
             enlazadas += sum(1 for x in filas_d if x[2])
             if mostrar:
                 for x in filas_d:
@@ -352,7 +366,8 @@ def procesar(conn, max_consultas, minutos, desde=None, hasta=None, mostrar=False
                        WHERE NOT EXISTS (SELECT 1 FROM derogacion_revision r WHERE r.norma_id = n.id)""")
         falta, desde_falta = cur.fetchone()
     print(f"Normas revisadas: {revisadas} ({candidatas_total} mencionaban derogaciones y las leyo la IA en {consultas} consultas)")
-    print(f"Derogaciones encontradas: {derog} ({enlazadas} enlazadas a la norma derogada; el resto no esta en el sistema)")
+    print(f"Derogaciones encontradas: {derog}; modificaciones encontradas: {modif} ({enlazadas} enlazadas a la norma "
+          f"derogada o modificada; el resto no esta en el sistema)")
     print(f"Termino porque {motivo_fin}.")
     if saltar:
         print(f"Quedan para otra noche: {len(saltar)} normas (recientes sin texto completo todavia, o que la IA no respondio)")

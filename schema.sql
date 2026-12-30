@@ -409,3 +409,11 @@ CREATE INDEX IF NOT EXISTS idx_normas_numero_limpio ON normas (regexp_replace(up
 DROP INDEX IF EXISTS idx_normas_numero_limpio;
 CREATE INDEX IF NOT EXISTS idx_normas_numero_clave ON normas
     (regexp_replace(upper(regexp_replace(numero, '\s+y\s+.*$', '', 'i')), '[^0-9A-Z]', '', 'g'));
+
+-- ---------------------------------------------------------------------------
+-- Etapa 21: tambien normas MODIFICADAS (derogaciones.alcance = 'modificacion'). Lo ya revisado se vuelve a
+-- revisar para buscar tambien las modificaciones.
+-- ---------------------------------------------------------------------------
+TRUNCATE derogaciones;
+TRUNCATE derogacion_revision;
+ALTER TABLE derogacion_revision ADD COLUMN IF NOT EXISTS version SMALLINT NOT NULL DEFAULT 2;
