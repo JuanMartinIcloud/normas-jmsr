@@ -1,39 +1,21 @@
 import { createCipheriv, createDecipheriv, randomBytes, hkdfSync } from "node:crypto";
 import { consultar } from "./db";
 import { Aviso } from "./errores";
-import { correoConfigurado, enviarCorreo } from "./correo";
-import { after } from "next/server";
 
-// IA propia de cada usuario y avisos de seguridad.
+// IA propia de cada usuario («Mi IA»):
 // - Un usuario puede conectar su propia clave de API de Gemini. Se guarda CIFRADA y nunca se vuelve a mostrar
 //   (solo sus 4 ultimos caracteres).
-// - Lo que se procesa con su clave se guarda cifrado y solo se le muestra a el (ni otros usuarios ni el
-//   administrador lo ven en la web).
-// - La llave de cifrado (LLAVE_PRIVADA) esta en Vercel, NO en la base de datos: con la base sola no se puede leer
-//   nada. Cada usuario tiene su propia llave, derivada de esa. (La crea la tarea «Configurar Vercel».)
-// - Si alguien restablece la contraseña de un usuario, o entra a su cuenta desde un equipo nuevo, el usuario
-//   recibe un aviso (en la web y por correo, si tiene correo).
+// - Lo que se procesa con su clave se guarda a su nombre y solo se le muestra a el.
+// - La llave de cifrado (LLAVE_PRIVADA) esta en Vercel, no en la base de datos. La crea la tarea «Configurar Vercel».
 
 let listo = false;
 export async function asegurarTablas() {
   if (listo) return;
-  await consultar(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS correo TEXT`);
-  await consultar(`ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS debe_cambiar_clave BOOLEAN NOT NULL DEFAULT FALSE`);
   await consultar(`CREATE TABLE IF NOT EXISTS ia_claves (
     usuario_id    INTEGER PRIMARY KEY,
     clave_cifrada TEXT NOT NULL,
     ultimos4      TEXT NOT NULL,
     creado_en     TIMESTAMPTZ NOT NULL DEFAULT now())`);
-  await consultar(`CREATE TABLE IF NOT EXISTS avisos_seguridad (
-    id          BIGSERIAL PRIMARY KEY,
-    usuario_id  INTEGER NOT NULL,
-    tipo        TEXT NOT NULL,
-    detalle     TEXT NOT NULL,
-    por_usuario TEXT,
-    visto       BOOLEAN NOT NULL DEFAULT FALSE,
-    correo      TEXT,
-    creado_en   TIMESTAMPTZ NOT NULL DEFAULT now())`);
-  await consultar(`CREATE INDEX IF NOT EXISTS idx_avisos_usuario ON avisos_seguridad (usuario_id, creado_en DESC)`);
   await consultar(`ALTER TABLE consultas_ia ADD COLUMN IF NOT EXISTS usuario_id INTEGER`).catch(() => {});
   listo = true;
 }
@@ -118,71 +100,6 @@ export async function guardarClaveIA(usuarioId, clave) {
 export async function quitarClaveIA(usuarioId) {
   await asegurarTablas();
   await consultar(`DELETE FROM ia_claves WHERE usuario_id = $1`, [Number(usuarioId)]);
-}
-
-// --------------------------------------------------------------------------- avisos de seguridad
-
-function html(texto) {
-  return String(texto).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-}
-
-// Anota un aviso para el usuario y, si tiene correo y el correo esta configurado, se lo envia.
-// El correo se envia despues de responder (after): un servidor de correo lento nunca demora ni impide entrar.
-// correoExtra: otra direccion que tambien debe enterarse (por ejemplo, el correo anterior cuando se cambia).
-export async function avisar(usuarioId, tipo, detalle, porUsuario = null, correoExtra = null) {
-  try {
-    await asegurarTablas();
-    const [u] = await consultar(`SELECT nombre, correo FROM usuarios WHERE id = $1`, [Number(usuarioId)]);
-    const destinos = [...new Set([u && u.correo, correoExtra].filter(Boolean))];
-    const puede = destinos.length > 0 && correoConfigurado();
-    const [fila] = await consultar(
-      `INSERT INTO avisos_seguridad (usuario_id, tipo, detalle, por_usuario, correo) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [Number(usuarioId), tipo, detalle, porUsuario,
-       !destinos.length ? "sin correo" : puede ? "enviando" : "correo no configurado en el sistema"]
-    );
-    if (!puede) return;
-    after(async () => {
-      let estado = "enviado";
-      try {
-        await enviarCorreo({
-          para: destinos,
-          asunto: "Aviso de seguridad de tu cuenta (normas-jmsr)",
-          html: `<p>Hola ${html((u && u.nombre) || "")}:</p><p>${html(detalle)}</p>
-                 <p>Si tú no lo autorizaste, entra a la web y cambia tu contraseña en <strong>Mi cuenta</strong>.</p>`,
-        });
-      } catch (e) {
-        console.error(e);
-        estado = "no se pudo enviar";
-      }
-      await consultar(`UPDATE avisos_seguridad SET correo = $2 WHERE id = $1`, [fila.id, estado]).catch(() => {});
-    });
-  } catch (e) {
-    console.error(e); // un aviso que falla nunca debe impedir la accion
-  }
-}
-
-export async function avisosDe(usuarioId, limite = 30) {
-  await asegurarTablas();
-  return consultar(
-    `SELECT id, tipo, detalle, por_usuario, visto, correo, creado_en FROM avisos_seguridad
-     WHERE usuario_id = $1 ORDER BY creado_en DESC LIMIT $2`,
-    [Number(usuarioId), limite]
-  );
-}
-
-export async function marcarVistos(usuarioId) {
-  await asegurarTablas();
-  await consultar(`UPDATE avisos_seguridad SET visto = TRUE WHERE usuario_id = $1 AND NOT visto`, [Number(usuarioId)]);
-}
-
-export async function avisosSinVer(usuarioId) {
-  try {
-    await asegurarTablas();
-    const [f] = await consultar(`SELECT count(*)::int AS n FROM avisos_seguridad WHERE usuario_id = $1 AND NOT visto`, [Number(usuarioId)]);
-    return f.n;
-  } catch (e) {
-    return 0;
-  }
 }
 
 export function fechaHoraLima(t) {

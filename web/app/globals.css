@@ -370,11 +370,5 @@ a.kpi .t { text-decoration: underline; }
 .derog-nota { color: var(--suave); font-size: 0.85rem; }
 .derog-aviso { margin: 10px 0; }
 
-/* Mi cuenta y avisos de seguridad */
+/* Mi IA */
 .angosto-medio { max-width: 760px; }
-.aviso-nuevo { color: var(--rojo); font-weight: 700; }
-.avisos { list-style: none; padding: 0; margin: 0; }
-.avisos li { padding: 6px 0; border-bottom: 1px solid var(--linea); font-size: 0.92rem; }
-.avisos li.nuevo { font-weight: 700; }
-.avisos .fecha { color: var(--suave); margin-right: 6px; }
-code.temporal { font-size: 1.2rem; background: var(--acento-claro); padding: 2px 8px; border-radius: 6px; }
