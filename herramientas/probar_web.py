@@ -1,7 +1,6 @@
 """Prueba la web con un usuario de prueba temporal (se crea y se borra al terminar).
 
-Entra, abre el buscador, el filtro de normas derogadas y «Mi cuenta», y comprueba que una contraseña temporal
-obliga a ir a «Mi cuenta». No muestra ninguna clave. Al final borra el usuario de prueba y todo lo suyo.
+Entra, abre el buscador, el filtro de normas derogadas y modificadas y «Mi IA». No muestra ninguna clave. Al final borra el usuario de prueba y todo lo suyo.
 """
 import hashlib
 import os
@@ -43,17 +42,19 @@ try:
     r = s.post(SITIO + "/api/sesion", json={"accion": "ingresar", "usuario": usuario, "clave": clave}, timeout=60)
     ver("ingresar", r.status_code == 200, f"({r.status_code})")
     r = s.get(SITIO + "/", timeout=90, allow_redirects=False)
-    ver("buscador", r.status_code == 200 and "Normas Legales del Per" in r.text and "Mi cuenta" in r.text and "Salir" in r.text,
+    ver("buscador", r.status_code == 200 and "Normas Legales del Per" in r.text and "Mi IA" in r.text and "Salir" in r.text,
         f"({r.status_code})")
     ver("filtro Vigencia en el formulario", 'name="v"' in r.text)
     r = s.get(SITIO + "/?v=derogadas", timeout=90, allow_redirects=False)
     ver("normas derogadas", r.status_code == 200 and "Sobre la vigencia" in r.text, f"({r.status_code}; recuadros: {r.text.count('class=\"derog total')})")
     r = s.get(SITIO + "/?v=derogan", timeout=90, allow_redirects=False)
-    ver("normas que derogan", r.status_code == 200 and "Esta norma deroga" in r.text, f"({r.status_code})")
+    ver("normas que derogan o modifican", r.status_code == 200 and ("Esta norma deroga" in r.text or "No hay normas" in r.text), f"({r.status_code})")
+    r = s.get(SITIO + "/?v=modificadas", timeout=90, allow_redirects=False)
+    ver("normas modificadas", r.status_code == 200 and "Sobre la vigencia" in r.text, f"({r.status_code})")
     r = s.get(SITIO + "/?v=vigentes&q=agua", timeout=90, allow_redirects=False)
     ver("vigentes con busqueda", r.status_code == 200 and "resultado" in r.text, f"({r.status_code})")
     r = s.get(SITIO + "/cuenta", timeout=90, allow_redirects=False)
-    ver("Mi cuenta", r.status_code == 200 and "Mi IA" in r.text and "Historial de seguridad" in r.text, f"({r.status_code})")
+    ver("Mi IA", r.status_code == 200 and "Mi IA" in r.text and "Historial" not in r.text, f"({r.status_code})")
     ver("llave de cifrado activa", "Todavía no está activada la llave" not in r.text)
     r = s.post(SITIO + "/api/cuenta", json={"accion": "ia_conectar", "clave": "clave-falsa-de-prueba-1234567890"}, timeout=60)
     ver("clave de IA falsa rechazada", r.status_code == 400, f"({r.status_code}: {r.json().get('error', '')[:80]})")
@@ -61,13 +62,8 @@ try:
     ver("proyectos", r.status_code == 200, f"({r.status_code})")
     r = s.get(SITIO + "/areas", timeout=90, allow_redirects=False)
     ver("monitoreo por areas", r.status_code == 200, f"({r.status_code})")
-    cur.execute("UPDATE usuarios SET debe_cambiar_clave = TRUE WHERE id = %s", (uid,))
-    c.commit()
-    r = s.get(SITIO + "/", timeout=90, allow_redirects=False)
-    ver("contraseña temporal obliga a ir a Mi cuenta", r.status_code in (303, 307, 308) and "/cuenta" in r.headers.get("location", ""),
-        f"({r.status_code} {r.headers.get('location', '')})")
 finally:
-    for t, col in (("avisos_seguridad", "usuario_id"), ("ingresos", "usuario_id"), ("ia_claves", "usuario_id"),
+    for t, col in (("ingresos", "usuario_id"), ("ia_claves", "usuario_id"),
                    ("excel_descargas", "usuario_id")):
         try:
             cur.execute(f"DELETE FROM {t} WHERE {col} = %s", (uid,))

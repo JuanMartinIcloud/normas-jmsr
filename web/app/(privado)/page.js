@@ -259,7 +259,7 @@ export default async function Pagina({ searchParams: parametros }) {
       {f.vigencia && (
         <div className="ia-aviso derog-aviso">
           <strong>Sobre la vigencia:</strong> la detecta la IA leyendo lo que dicen las normas posteriores
-          («Derógase…», «Abrógase…», «Déjese sin efecto…»). No detecta las derogaciones tácitas (cuando una norma
+          («Derógase…», «Déjese sin efecto…», «Modifícase…», «Sustitúyase…», «Incorpórase…»). No detecta las derogaciones tácitas (cuando una norma
           contradice a otra sin decirlo), ni las hechas por normas que no están en este sistema. No es fuente oficial:
           para un dato decisivo, confirma en el{" "}
           <a href="https://spij.minjus.gob.pe" target="_blank" rel="noopener noreferrer">SPIJ del Ministerio de Justicia</a>.
@@ -267,7 +267,7 @@ export default async function Pagina({ searchParams: parametros }) {
             <>
               {" "}
               {avanceDerog.revisadas > 0
-                ? `Avance: ${avanceDerog.revisadas.toLocaleString("es-PE")} de ${resumen.total.toLocaleString("es-PE")} normas revisadas (publicadas desde el ${String(avanceDerog.desde || "").split("-").reverse().join("/")}); ${avanceDerog.derogaciones.toLocaleString("es-PE")} derogaciones encontradas. Una norma que figura como vigente puede haber sido derogada por otra que todavía no se revisó.`
+                ? `Avance: ${avanceDerog.revisadas.toLocaleString("es-PE")} de ${resumen.total.toLocaleString("es-PE")} normas revisadas (publicadas desde el ${String(avanceDerog.desde || "").split("-").reverse().join("/")}); ${avanceDerog.derogaciones.toLocaleString("es-PE")} derogaciones y modificaciones encontradas. Una norma que figura como vigente puede haber sido derogada o modificada por otra que todavía no se revisó.`
                 : "La revisión todavía no empezó."}
             </>
           )}

@@ -8,7 +8,8 @@ export const VIGENCIAS = [
   { valor: "vigentes", texto: "Vigentes (sin derogación detectada)" },
   { valor: "derogadas", texto: "Derogadas totalmente" },
   { valor: "parcial", texto: "Derogadas en parte" },
-  { valor: "derogan", texto: "Normas que derogan a otras" },
+  { valor: "modificadas", texto: "Modificadas" },
+  { valor: "derogan", texto: "Normas que derogan o modifican a otras" },
 ];
 
 // Condicion para el WHERE de las normas (la tabla normas va sin alias)
@@ -18,11 +19,13 @@ export function condicionVigencia(v) {
   if (v === "vigentes") return `NOT ${total}`;
   if (v === "derogadas") return total;
   if (v === "parcial") return `${parcial} AND NOT ${total}`;
+  if (v === "modificadas") return `EXISTS (SELECT 1 FROM derogaciones d WHERE d.derogada_id = normas.id AND d.alcance = 'modificacion')`;
   if (v === "derogan") return `EXISTS (SELECT 1 FROM derogaciones d WHERE d.norma_id = normas.id)`;
   return "";
 }
 
-// Para las normas mostradas: quien las derogo y a quien derogan ellas. { derogadaPor: {id: []}, deroga: {id: []} }
+// Para las normas mostradas: quien las derogo o modifico y a quien derogan o modifican ellas.
+// { derogadaPor: {id: []}, deroga: {id: []} } (alcance: total | parcial | modificacion)
 export async function derogacionesDe(ids) {
   const salida = { derogadaPor: {}, deroga: {} };
   const lista = (ids || []).map(Number).filter(Boolean);
