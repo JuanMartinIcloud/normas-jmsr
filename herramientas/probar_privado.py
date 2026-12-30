@@ -48,7 +48,7 @@ try:
     r = s.post(SITIO + "/api/sesion", json={"accion": "ingresar", "usuario": usuario, "clave": clave}, timeout=60)
     ver("ingresar", r.status_code == 200, f"({r.status_code})")
     r = s.post(SITIO + "/api/cuenta", json={"accion": "ia_conectar", "clave": os.environ["GEMINI_API_KEY"]}, timeout=60)
-    ver("conectar clave propia", r.status_code == 200, f"({r.status_code})")
+    ver("conectar clave propia", r.status_code == 200, f"({r.status_code} {(r.json() if r.headers.get('content-type','').startswith('application/json') else {}).get('error', '')[:150]})")
     r = s.get(SITIO + "/cuenta", timeout=60)
     ver("Mi IA dice conectada", "Conectada" in r.text)
     cur.execute("SELECT clave_cifrada FROM ia_claves WHERE usuario_id = %s", (uid,))

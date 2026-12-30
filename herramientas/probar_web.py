@@ -62,6 +62,10 @@ try:
     ver("proyectos", r.status_code == 200, f"({r.status_code})")
     r = s.get(SITIO + "/areas", timeout=90, allow_redirects=False)
     ver("monitoreo por areas", r.status_code == 200, f"({r.status_code})")
+    cur.execute("SELECT id FROM areas WHERE activa ORDER BY id LIMIT 1")
+    area = cur.fetchone()[0]
+    r = s.get(SITIO + f"/areas/{area}", timeout=90, allow_redirects=False)
+    ver("reporte de un area", r.status_code == 200 and "documentos afectan" in r.text, f"({r.status_code})")
 finally:
     for t, col in (("ingresos", "usuario_id"), ("ia_claves", "usuario_id"),
                    ("excel_descargas", "usuario_id")):
