@@ -25,7 +25,14 @@ export default async function LayoutPrivado({ children }) {
   return (
     <>
       <div className="sesion-barra">
-        {u.nombre || u.usuario} · <a href="/cuenta">Mi IA</a> · <BotonSalir />
+        {u.nombre || u.usuario} · <a href="/cuenta">Mi IA</a> ·{" "}
+        {/* Usuarios siempre visible arriba para los administradores (antes solo estaba dentro de Herramientas) */}
+        {u.rol === "admin" && (
+          <>
+            <a href="/monitoreo/usuarios">Usuarios</a> ·{" "}
+          </>
+        )}
+        <BotonSalir />
       </div>
       {children}
     </>
