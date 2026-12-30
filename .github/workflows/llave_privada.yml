@@ -1,0 +1,23 @@
+name: Llave de Mi IA en normas-peru
+
+# Crea la llave de cifrado de «Mi IA» en la web normas-peru (cuenta de Vercel de iCloud), si no existe.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  llave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN_AMCHAM }}
+          VERCEL_PROYECTO: normas-peru
+        run: python herramientas/llave_privada.py
