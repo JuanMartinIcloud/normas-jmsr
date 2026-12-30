@@ -29,8 +29,14 @@ import db
 import gemini
 
 # Frases que indican una derogacion o una modificacion (para la base de datos, sin distinguir mayusculas)
-PATRON_SQL = r"der[oóÓ]g|abrog|sin\s+efecto|modif[ií]c|sustit[uú]y|incorp[oó]r"
-PATRON = re.compile(r"der[oó]g|abrog|sin\s+efecto|modif[ií]c|sustit[uú]y|incorp[oó]r", re.I)
+# Modificacion: el verbo seguido de lo que se modifica (articulo, numeral, anexo, la norma...). Asi no entran las
+# «modificaciones presupuestarias» ni «modificar el presupuesto», que son la mayoria de las normas y no cambian
+# el texto de otra norma.
+_MOD = (r"(modif[ií]c|sustit[uú]y|incorp[oó]r)[a-záéíóú]*\s+(el|los|la|las|un|una|al|a\s+la)?\s*"
+        r"(art[ií]c|numeral|literal|inciso|anexo|disposici|p[aá]rrafo|cap[ií]tulo|t[ií]tulo|secci[oó]n|cuadro|"
+        r"reglamento|texto|resoluci|decreto|ley|ordenanza|directiva|norma)")
+PATRON_SQL = r"der[oóÓ]g|abrog|sin\s+efecto|" + _MOD
+PATRON = re.compile(r"der[oó]g|abrog|sin\s+efecto|" + _MOD, re.I)
 LOTE_LECTURA = 300      # normas que se leen de la base por vuelta
 LOTE_IA = 10            # normas por consulta a la IA
 MAX_EXTRACTO = 3000     # caracteres de pasajes por norma que se envian a la IA
