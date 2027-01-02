@@ -4,7 +4,11 @@ Los horarios automaticos de GitHub no son confiables (pueden retrasarse horas o 
 programador no depende de ellos para cada tarea: queda encendido y revisa cada 10 minutos en las horas
 en que hay tareas (de 9:30 p. m. a 9:30 a. m. y de 2:45 a 4:30 p. m., hora de Lima); fuera de esas horas
 espera sin revisar nada. Antes del limite de 6 horas de GitHub se vuelve a lanzar solo. Si la cadena se
-cortara, cualquiera de sus horarios de respaldo (cada 2 horas) la vuelve a encender.
+cortara, la vuelve a encender cualquiera de estos dos respaldos:
+  - sus horarios de respaldo (cada 30 minutos; GitHub puede atrasarlos horas);
+  - el programador del otro sistema (normas-peru vigila a normas-jmsr y al reves): cada 10 minutos revisa
+    si el del otro esta encendido o en cola y, si no, lo lanza. Necesita el secreto VIGIA_TOKEN (una llave
+    de GitHub con permiso de Actions sobre los dos repositorios); sin el, esta vigilancia no hace nada.
 
 Orden: una tarea que depende de otra espera a que esa termine (hasta 2 horas).
 Fallas: se repiten 30 minutos despues de terminar (hasta 6 veces en el dia).
@@ -70,6 +74,12 @@ MAX_INTENTOS = 6            # por dia y por tarea
 # repeticion volveria a consultar todas las bases para dar el mismo aviso)
 SIN_REPETIR = {"vigilar.yml", "control.yml"}   # el control informa; repetirlo no arregla nada
 ESPERA_REINTENTO = timedelta(minutes=30)   # una falla se repite en la revision siguiente (cada hora)
+
+# Vigilancia del programador del otro sistema (ver arriba)
+OTRO_REPO = os.environ.get("OTRO_REPO", "")
+VIGIA_TOKEN = os.environ.get("VIGIA_TOKEN", "")
+VIVO = {"queued", "in_progress", "pending", "waiting", "requested"}
+MAX_ENCENDIDO = timedelta(hours=6, minutes=15)   # encendido mas que esto: GitHub ya lo corto y quedo colgado
 
 
 def ahora():
@@ -166,9 +176,32 @@ def relanzarme():
     print(f"{ahora():%Y-%m-%d %H:%M} programador relanzado -> HTTP {r.status_code}", flush=True)
 
 
+def vigilar_al_otro():
+    """Si el programador del otro sistema no esta encendido ni en cola, lo vuelve a lanzar."""
+    if not OTRO_REPO or not VIGIA_TOKEN:
+        return
+    h = {"Authorization": f"Bearer {VIGIA_TOKEN}", "Accept": "application/vnd.github+json"}
+    api = f"https://api.github.com/repos/{OTRO_REPO}/actions/workflows/programador.yml"
+    r = requests.get(f"{api}/runs", headers=h, timeout=60, params={"per_page": 10})
+    r.raise_for_status()
+    for x in r.json().get("workflow_runs", []):
+        if x.get("status") not in VIVO:
+            continue
+        empezo = datetime.fromisoformat((x.get("run_started_at") or x["created_at"]).replace("Z", "+00:00"))
+        if x.get("status") != "in_progress" or datetime.now(timezone.utc) - empezo < MAX_ENCENDIDO:
+            return   # esta encendido o en cola: todo bien
+    r = requests.post(f"{api}/dispatches", headers=h, timeout=60, json={"ref": "main"})
+    print(f"::warning title=Programador::el programador de {OTRO_REPO} estaba apagado; "
+          f"se volvio a encender (HTTP {r.status_code})", flush=True)
+
+
 def main():
     inicio = time.time()
     while True:
+        try:
+            vigilar_al_otro()
+        except Exception as e:  # noqa: BLE001  (si falla la vigilancia, el programador sigue igual)
+            print(f"::warning title=Vigilancia::{str(e)[:300]}", flush=True)
         if en_ventana():
             try:
                 revisar()

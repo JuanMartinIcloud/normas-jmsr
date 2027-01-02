@@ -2,11 +2,11 @@ name: Programador de tareas
 
 # Lanza las tareas diarias a su hora, en orden, y repite las que fallaron (ver src/programador.py).
 # Queda encendido: revisa cada 10 minutos en las horas con tareas y se vuelve a lanzar solo antes del limite
-# de 6 horas. Los horarios de abajo son solo de respaldo (por si la cadena se cortara); si ya hay uno
+# de 6 horas. Los horarios de abajo (cada 30 minutos) son solo de respaldo (por si la cadena se cortara); si ya hay uno
 # encendido, el nuevo espera en cola y, al encenderse, sigue igual.
 on:
   schedule:
-    - cron: "53 */2 * * *"
+    - cron: "8,38 * * * *"
   workflow_dispatch:
 
 concurrency:
@@ -31,4 +31,7 @@ jobs:
       - name: Lanzar las tareas que tocan
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # Para vigilar al programador del otro sistema y volver a encenderlo si se apago
+          VIGIA_TOKEN: ${{ secrets.VIGIA_TOKEN }}
+          OTRO_REPO: JuanMartinIcloud/normas-peru
         run: python src/programador.py
